@@ -1,59 +1,41 @@
 # `aaah`: act with Ansible tasks (Python)
 
 **Make all file creates, edits, Python refactors, and deletes through
-`aaah`.** Install with `pip3 install aaah` (Python roles are included by
-default). Run `aaah --roles` to list all available roles.
+`aaah <<'YML'`.** Install with `pip3 install aaah` (Python roles are included
+by default). Plan related edits, creates, deletes, refactors, and asserts
+into one idempotent Ansible task list instead of a chain of single-file
+round trips. Run `aaah --roles` to list all available roles.
 
-## Fast single-file commands (~25 ms)
+## Run, validate, and verify
 
-For single-file work, use the compact CLI (zero YAML indentation tax,
-auto-validated, undo-recorded):
-
-```bash
-# Edit one file with delimited blocks (+ optional --fix-imports, --diff, --check)
-aaah edit pkg/cli.py --fix-imports <<'PATCH'
-<<<OLD
-return err
-===
-return f"build: {err}"
->>>
-PATCH
-
-# Atomic write (auto-validates .py/.json/.yml/.go; --no-validate to opt out)
-aaah write pkg/notes.py <<'EOF'
-PORT = 8080
-EOF
-
-# Safe delete inside cwd, and undo ring (.aaah/undo/)
-aaah rm tmp/old.txt
-aaah undo --list
-aaah undo
-```
-
-## Multi-file batches, validation, and `--verify`
-
-- **Fast path vs full Ansible:** `aaah <<'YML'` runs pure `text_replace`,
-  literal `copy`, and `file` (`absent`/`directory`) batches in pure Python
-  (~25 ms). Any batch with `include_role`, `lineinfile`, `blockinfile`,
+- **Fast path vs full Ansible:** `aaah <<'YML'` accepts a bare YAML task list
+  on stdin. Pure `text_replace`, literal `copy`, and `file`
+  (`absent`/`directory`) batches run in pure Python (~25 ms) with no new
+  syntax. Any batch with `include_role`, `lineinfile`, `blockinfile`,
   `replace`, `when`, `register`, or `--verify` runs through `ansible-core`
   automatically.
+- **Plain run vs `--verify`:** use `aaah <<'YML'` for pure `copy`,
+  `text_replace`, and `file` batches. Use `aaah --verify <<'YML'` when a
+  batch includes `lineinfile`, `blockinfile`, `replace`, or AST refactors
+  (`--verify` reruns `--check` in the same process, auto-skipping `assert`
+  and unregistered read-only `changed_when: false` `command`/`shell` tasks,
+  and fails with exit 2 if anything still changes).
 - **Auto-validation:** `.py` (in-process `compile`), `.json`, `.yml`, and
   `.go` (`gofmt -e`) validate automatically before atomic write. Pass
   `validate: false` to opt out, or `validate: '<cmd> %s'` for custom checks.
-- **Per-file atomic commits:** `text_replace` commits each file atomically as
-  its edits pass so a 1-edit miss in file 3 does not discard files 1–2, and
-  prints a closest-window unified diff on 0-match failures. Pass
-  `atomic: true` for all-or-nothing cross-file batches.
-- **Auto-unsafe:** `old_text` and `new_text` inside `text_replace` are
-  treated as literal strings automatically—no `!unsafe` needed even for
-  `{{ ... }}`.
-- **In-flight import cleanup:** pass `autofix: true` (or `--fix-imports` on
-  `aaah edit`/`write`) to run `ruff check --select F401,I --fix` on `.py`
-  files before atomic swap.
-- **Diffs:** pass `--diff` or set `AAAH_DIFF=1` for capped unified diffs.
-- **`--verify`:** use `aaah --verify <<'YML'` for `lineinfile`, `blockinfile`,
-  `replace`, or AST refactors (`--verify` reruns `--check` and fails if
-  anything still changes).
+- **Per-file atomic commits & retry safety:** `text_replace` commits each
+  file atomically as its edits pass so a 1-edit miss in file 3 does not
+  discard files 1–2; on failure it prints which files committed plus an
+  indent-shift or closest-window unified diff so you only retry the failed
+  edit. Pass `atomic: true` for all-or-nothing cross-file batches.
+- **In-flight import cleanup:** pass `autofix: true` on `text_replace` or
+  `copy` to run `ruff check --select F401,I --fix` before atomic swap.
+- **Quote the tag:** always use `<<'YML'` so the shell does not expand `$` or
+  backticks.
+- **Flags:** `--check --diff` (preview), `-e k=v` (vars), `--cleanup "$d"`
+  (deletes temp dir `$d` when done), `--roles` (list roles), `aaah undo`
+  (reverts last batch from `.aaah/undo/`), or `aaah site.yml`.
+- **Safe deletes:** use `file: {path: P, state: absent}`, never `rm -rf`.
 
 ## Bundled roles
 
@@ -66,7 +48,38 @@ aaah undo
 
 Project-specific roles under `.agents/roles/` are discovered automatically.
 
-## Python refactors (`py_refactor`, `py_restructure`)
+## Recipes
+
+### 1. Literal edits (`text_replace`)
+
+Use `- text_replace:` directly (in-process). It treats `old_text` and
+`new_text` as literal strings without requiring `!unsafe`, auto-validates
+`.py`/`.json`/`.yml`/`.go`, and reports `ok` when the new text is already
+present.
+
+- **Counting indentation with `!unsafe |2`:** `|2` strips 2 spaces past the
+  parent key (`old_text:`). Add the code's own leading spaces on top of that
+  (`key_col + 2 + code_indent`). For large deeply-indented blocks, write
+  exact bytes to `$d/1.old` and `$d/1.new`, pass `old`/`new`, and add
+  `--cleanup "$d"`.
+
+```bash
+aaah <<'YML'
+- text_replace:
+    autofix: true
+    edits:
+      - path: pkg/cli.py
+        old_text: !unsafe |2
+            return err
+        new_text: !unsafe |2
+            return f"build: {err}"
+      - path: README.md
+        old_text: !unsafe "## Draft\n"
+        new_text: ""
+YML
+```
+
+### 2. Python refactors (`py_refactor`, `py_restructure`)
 
 Both roles use `rope`, update callers and imports, support `--check`, and
 report `Changed 0` on a second run. Pass symbol names: `func`, `Class`,
@@ -95,12 +108,31 @@ aaah --verify <<'YML'
 YML
 ```
 
-## Built-in Ansible modules (secondary)
+### 3. Built-in modules and Jinja2 escaping
 
 | Module | Use for |
 | --- | --- |
-| `copy` | New file (`force: false`, `content:`, auto-validated) |
+| `copy` | New file (`force: false`, `content: !unsafe \|2`, auto-validated) |
 | `lineinfile` | Single key/line (`regexp:` + `line:`, or `search_string:`) |
 | `blockinfile` | Managed block (`marker: "{mark}"`, `marker_begin:`, `marker_end:`) |
 | `replace` | Regex across all matches (escape literals with `regex_escape`) |
 | `file` | `state: directory\|absent\|link\|touch` |
+
+When mixing Ansible vars with literal `{{ }}`, do not use `!unsafe`; wrap the
+literal part in `{% raw %}...{% endraw %}`:
+
+```bash
+aaah --verify -e "port=8080" <<'YML'
+- lineinfile:
+    path: config.tmpl
+    search_string: !unsafe 'host={{ .Host }}'
+    line: "host={% raw %}{{ .Host }}{% endraw %}:{{ port }}"
+- replace:
+    path: pkg/example.py
+    regexp: '{{ old | regex_escape }}'
+    replace: '{{ new.replace("\\", "\\\\") }}'
+  vars:
+    old: !unsafe 'fmt = "a\\nb"'
+    new: !unsafe 'fmt = "a\\r\\nb"'
+YML
+```
