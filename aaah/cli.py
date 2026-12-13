@@ -419,7 +419,7 @@ def as_playbook(data: object) -> object:
 class _Path(pathlib.Path):
     """Error messages read source lines from the file; serve stdin text."""
 
-    def open(self, *args: Any, **kwargs: Any) -> Any:  # noqa: A003
+    def open(self, *args: Any, **kwargs: Any) -> Any:
         if str(self) == VIRTUAL:
             return io.StringIO(_STATE["source"])
         return super().open(*args, **kwargs)

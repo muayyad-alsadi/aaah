@@ -79,9 +79,9 @@ max-complexity = 20
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S603", "ARG"]
-"aaah/cli.py" = ["T201", "S603", "S607", "C901"]
+"aaah/cli.py" = ["T201", "S603", "S607", "C901", "A003"]
 "aaah/fast.py" = ["T201", "C901", "S603", "S607"]
-"aaah/ap_hack.py" = ["A002", "BLE001", "PERF203", "PTH", "S102", "S110", "S301", "S302", "SIM105", "T201"]
+"aaah/ap_hack.py" = ["A002", "BLE001", "PERF203", "PTH", "S102", "S110", "S301", "S302", "SIM105", "T201", "UP031"]
 "aaah/action_plugins/**" = ["BLE001", "PLW0603"]
 "aaah/ansible_callback_plugins/**" = ["ARG002", "B", "SIM", "T201", "PTH", "PERF", "BLE001", "C901", "RUF"]
 "aaah/roles/*/files/**" = ["T201", "S603", "S607", "PTH", "C901", "TRY", "RUF", "ARG", "SIM", "PERF", "ERA"]
