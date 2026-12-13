@@ -1,0 +1,126 @@
+# Rationale: Problem Statement, Backstory, and Lessons Learned
+
+This document states the problem `aaah` addresses, the research behind it,
+and the lessons learned from real agent sessions and our own experiments.
+It intentionally omits implementation details and solutions.
+
+## Problem Statement
+
+Coding agents today edit files in one of two ways, and both break down on
+real engineering work:
+
+1. **Dedicated file-edit toolboxes.** Built-in edit and write tools apply
+   raw text to disk without syntax checks, idempotency guarantees, or
+   AST-aware refactors. Each tool call costs a full LLM round trip. Agents
+   burn turns making small, blind single-file edits, only to discover
+   syntax errors, broken imports, or half-applied changes minutes later in
+   unit tests or CI.
+2. **Ad-hoc inline scripts in bash.** When given a shell, strong models
+   bypass slow toolboxes by writing inline scripts (`python3 <<'PY'`) to
+   edit several files in one turn. That cuts round trips, but each script
+   is written from scratch under pressure: imperative, non-idempotent,
+   unvalidated before writing, and prone to silent partial corruption when
+   a match fails halfway through.
+
+The open question is simple: **an agent with bash already writes inline
+scripts to author code edits—what is better than crafting ad-hoc
+imperative code on the fly?**
+
+## Backstory: What the Research Shows
+
+Three independent results converged on the same lesson for agent harness
+design:
+
+- **Freehand: The Bitter Lesson Comes to Agent Harnesses** (Microsoft
+  Research et al., [arXiv:2612.02442](https://arxiv.org/html/2612.02442v1)).
+  Applying Richard Sutton's Bitter Lesson, the authors stripped heavy
+  system prompts, large tool suites, and rigid compaction down to a single
+  bash shell, accessible transcript memory, and a ~200-word prompt. Across
+  five domains and three frontier model families, this minimal harness
+  beat first-party harnesses while cutting cost by 45–49%. Hand-crafted
+  scaffolding helps weak models, but becomes a cage for frontier models.
+- **Is Bash All You Need?** (Microsoft & CMU,
+  [arXiv:2609.11999](https://arxiv.org/html/2609.11999v1)). Across
+  enterprise benchmarks (*TheAgentCompany* and *APEX-Agents*), a plain
+  bash interface beat typed tool catalogs by up to 24.5 percentage points
+  while using 19–72% fewer tokens. Adding typed tools or agent-synthesized
+  tools on top of bash produced no measurable gain. Frontier models are
+  heavily trained on Unix and terminal workflows and compose primitives
+  better than rigid tool schemas.
+- **I deleted 90% of my harness (And It Got Better)** (Philipp Schmid,
+  Google DeepMind, [talk](https://www.youtube.com/watch?v=AnUH-wLTizU)).
+  Removing 16–20 dedicated tools and a rule-heavy prompt in favor of bash
+  and a ~574-token prompt matched task accuracy across ~350 tasks at
+  nearly half the cost and much higher cache hit rates. The motto: *give
+  your model a computer, not a toolbox.*
+
+Look closely at what happens inside those bash-only harnesses when a model
+authors code: it repeatedly writes throwaway `python3 <<'PY'` scripts in
+bash to modify files. The research proves that models thrive on
+well-trained, composable primitives and minimal prompts—not large custom
+tool catalogs.
+
+## Lessons from Production Agent Sessions
+
+Audits of real multi-file coding sessions (`fs-relay` `macos-server`: 30
+runs, 1 failure, 10 follow-ups; `fs-relay` `protocol-limits`: 18 runs, 1
+failure, 74 operations) revealed where agents actually lose tokens and
+turns:
+
+- **Validation time is not waste.** Comparing validated writes against
+  blind raw-text writes is not apples to apples. Catching a syntax error
+  before touching disk saves entire test and CI cycles.
+- **Whole-batch aborts are expensive.** In `protocol-limits`, a single
+  trailing-newline miss in one file aborted a 4-file batch (10 edits plus
+  1 file creation) and forced ~2,500 wasted output tokens just to resend
+  the batch.
+- **Import cleanup drives most follow-up turns.** In `macos-server`, 6 of
+  10 follow-up runs existed only to add missing imports or remove unused
+  ones after an otherwise valid edit.
+- **Escaping, indentation, and forgotten checks cause more friction than
+  startup time.** Across a 10-minute session, sub-second tool startup is
+  minor. Repeated failures came instead from forgotten validation flags,
+  template-brace collisions (`{{ }}`), indentation-counting mistakes, and
+  ad-hoc `awk`/`cp` workarounds for moving code or backing up trial edits.
+
+## Lessons from Our Own Experiments
+
+Building and iterating on `aaah` exposed several wrong instincts. Recording
+them prevents repeating the same mistakes:
+
+1. **Do not invent custom syntax that models were not trained on.**
+   Introducing a bespoke delimited patch syntax (`<<<OLD === >>>`) and
+   single-file helper subcommands fought model pretraining. Worse, it
+   created a path of least resistance that pulled agents back into
+   single-file round trips—undoing the whole point of planned multi-file
+   batches.
+2. **Do not run two divergent engines behind one interface.** Routing
+   "simple" batches through a separate pure-Python subset while sending
+   complex batches to the real engine created subtle behavior drift and
+   extra maintenance risk for a startup saving that rarely mattered in
+   practice.
+3. **Do not compromise code-authoring invariants for shell commands.** An
+   agent already has bash. There is no reason to nest one-shot shell
+   commands inside a code-editing harness, and no reason to weaken
+   idempotency defaults just so non-idempotent shell commands can pass
+   unchecked.
+4. **Do not teach frontier models how to code or list what they already
+   know.** Long `AGENTS.md` sections that lecture models on basic syntax,
+   standard modules, or shell task patterns waste context tokens on every
+   turn and rebuild the exact harness cage that Freehand and Schmid warned
+   against. Instructions should cover only what is outside the model's
+   pretraining and the few real traps.
+5. **Output format and tokenization both matter.**
+   - Printing every task line on a clean run fills context with noise;
+     full logs only help when something fails, skips, warns, or diffs.
+   - Hiding a zero change count removes the exact idempotency signal an
+     agent needs to confirm that a re-run did nothing.
+   - Even punctuation has a BPE token cost: spaces merge with adjacent
+     words and numbers, while `=` signs spend extra tokens on every field.
+6. **Naive text checks silently hide real bugs.**
+   - Checking whether the new text is present before checking whether the
+     old text is gone silently skips shrinking edits (where the new text
+     is already a substring of the old text).
+   - Comparing candidate failure windows by exact line equality misses
+     single-line typos; character-level comparison finds the intended line
+     immediately.

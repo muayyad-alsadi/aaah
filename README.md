@@ -105,7 +105,8 @@ Copy the matching files from `docs/<lang>/` into your target repository:
 | Python | [docs/python/agents-section.md](docs/python/agents-section.md) | [docs/python/ansible.md](docs/python/ansible.md) |
 | Go | [docs/golang/agents-section.md](docs/golang/agents-section.md) | [docs/golang/ansible.md](docs/golang/ansible.md) |
 
-## Roadmap & Efficiency Plan
+## Rationale & Plan
 
-See [PLAN.md](PLAN.md) for the root-cause analysis of repeated `ap.py`
-efficiency failures and the systematic fixes planned for `aaah`.
+- [docs/rationale.md](docs/rationale.md): problem statement, research
+  backstory, and lessons learned from production runs and experiments.
+- [PLAN.md](PLAN.md): observed failure patterns and the fixes in `aaah`.
