@@ -589,6 +589,7 @@ def run_fast_yaml(
     """Execute a pure text_replace/copy/file task list in-process (~25 ms)."""
     mode = "check" if check else "apply"
     total_changed = 0
+    total_ok = 0
     for idx, task in enumerate(tasks, start=1):
         label = str(task.get("name") or "")
         if "text_replace" in task:
@@ -603,8 +604,9 @@ def run_fast_yaml(
             )
             did = 1 if res["changed"] > 0 else 0
             total_changed += did
+            total_ok += 1 - did
             title = f"t{idx} {label or 'text_replace'}"
-            print(f"{title}: {'changed 1' if did else 'ok'}")
+            print(f"{title}: {'changed 1' if did else 'ok 1'}")
             for diff in res["diffs"]:
                 print(diff)
         elif "copy" in task:
@@ -612,12 +614,14 @@ def run_fast_yaml(
             dest = Path(str(args["dest"]))
             force = args.get("force", True)
             if not force and dest.exists():
-                print(f"t{idx} {label or f'copy [{dest}]'}: ok")
+                total_ok += 1
+                print(f"t{idx} {label or f'copy [{dest}]'}: ok 1")
                 continue
             raw_content = str(args["content"]).encode("utf-8")
             old_bytes = dest.read_bytes() if dest.exists() else None
             if old_bytes == raw_content:
-                print(f"t{idx} {label or f'copy [{dest}]'}: ok")
+                total_ok += 1
+                print(f"t{idx} {label or f'copy [{dest}]'}: ok 1")
                 continue
             final_bytes = validate_and_write(
                 dest,
@@ -648,7 +652,11 @@ def run_fast_yaml(
             elif state == "absent":
                 did = 1 if safe_remove([str(path)], check=check) > 0 else 0
             total_changed += did
-            print(f"t{idx} {label or f'file [{path}]'}: {'changed 1' if did else 'ok'}")
+            total_ok += 1 - did
+            print(f"t{idx} {label or f'file [{path}]'}: {'changed 1' if did else 'ok 1'}")
     print("# summary")
-    print(f"changed {total_changed}")
+    parts = [f"changed {total_changed}"]
+    if total_ok:
+        parts.append(f"ok {total_ok}")
+    print(", ".join(parts))
     return 0

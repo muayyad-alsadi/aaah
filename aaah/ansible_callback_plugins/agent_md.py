@@ -59,9 +59,13 @@ class CallbackModule(CallbackBase):
             self._display.display(s)
 
     @staticmethod
-    def _line(c):
-        parts = [f'{k} {c[k]}' for k in KEYS if c[k]]
-        return ', '.join(parts) if parts else 'ok 0'
+    def _line(c, *, include_zero_changed=False):
+        parts = [
+            f'{k} {c[k]}'
+            for k in KEYS
+            if c[k] or (include_zero_changed and k == 'changed')
+        ]
+        return ', '.join(parts) if parts else 'changed 0, ok 0'
 
     @staticmethod
     def _short_action(task):
@@ -330,7 +334,7 @@ class CallbackModule(CallbackBase):
             for line in self._buf:
                 self._display.display(line)
             self._display.display('# summary (check mode)')
-            self._display.display(self._line(self._tot))
+            self._display.display(self._line(self._tot, include_zero_changed=True))
             if self._tot['changed'] > 0:
                 self._display.display(
                     f"> verify failed: --check still changed {self._tot['changed']} task(s)"
@@ -339,4 +343,4 @@ class CallbackModule(CallbackBase):
             return
         check = ' (check mode)' if context.CLIARGS.get('check') else ''
         self._display.display(f'# summary{check}')
-        self._display.display(self._line(self._tot))
+        self._display.display(self._line(self._tot, include_zero_changed=True))
