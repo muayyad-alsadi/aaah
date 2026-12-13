@@ -5,6 +5,12 @@
 - **Bare task list:** pass a bare YAML task list to `aaah <<'YML'` (no
   `hosts:`/`tasks:` wrapper). Read [docs/agents/ansible.md](docs/agents/ansible.md)
   or run `aaah --roles` only when you need edge-case recipes or role vars.
+- **Builtins & flow:** standard Ansible works in one idempotent batch (a
+  second run reports `Changed 0`): `copy` with `content` to create files,
+  `file: state: absent` to delete, `lineinfile`, `blockinfile`, `replace`,
+  `slurp`, `uri`, `unarchive`, `debug`, `assert`, `from_json`/`to_nice_json`,
+  `community.general.{xml,ini_file}`, plus `when`, `register`, `loop`,
+  `changed_when`, `failed_when`.
 - **Custom `text_replace` action:** literal byte-for-byte edits
   (`edits: [{path, old_text, new_text}]`, `new_text: ""` deletes, or
   `old`/`new` files + `--cleanup "$d"`). Validates `.go`/`.py`/`.json`/`.yml`

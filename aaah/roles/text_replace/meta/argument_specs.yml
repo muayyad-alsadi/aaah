@@ -9,9 +9,17 @@ argument_specs:
         more than once.
     options:
       validate:
-        type: str
+        type: raw
         required: false
-        description: Optional validation command with %s (e.g. 'gofmt -e %s') run before replacing each modified file.
+        description: Validation command with %s, or false to disable auto-validation.
+      autofix:
+        type: bool
+        required: false
+        description: Run ruff/goimports import cleanup before atomic replace.
+      atomic:
+        type: bool
+        required: false
+        description: Validate all files before committing any (all-or-nothing batch).
       edits:
         type: list
         elements: dict
