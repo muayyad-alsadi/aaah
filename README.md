@@ -3,6 +3,24 @@
 `aaah` wraps `ansible-core` into a fast, atomic file-editing, validation, and
 AST refactoring harness for AI coding agents.
 
+## Background
+
+Several people independently noted that allowing a coding agent to write code is more effective than giving it tools. Giving it a `bash` shell and it will beat purpose-built harnesses.
+
+- [Freehand, bash-only harness by microsoft](https://arxiv.org/html/2612.02442v1)
+- [Is Bash All You Need?](https://arxiv.org/html/2609.11999v1)
+- [I deleted 90% of my harness (And It Got Better) — Philipp Schmid, Google DeepMind](https://www.youtube.com/watch?v=AnUH-wLTizU)
+
+The motto was give your harness a computer to work on not a set of tools to play with. buf if you look closely you would see the agent is actually inlining a python code 
+
+```bash
+python3 <<'PY'
+# ...
+PY
+```
+
+and that rings a bell. What is better than crafting Python code on the fly?
+
 ## Why `aaah`?
 
 Built-in agent file tools write raw text to disk without syntax checks,
@@ -21,6 +39,11 @@ consistent CLI across harnesses:
 - **Idempotency verification (`--verify`):** runs apply, then reruns `--check`
   in the same process and fails if anything still changes.
 - **Compact Markdown output (`agent_md`):** keeps agent context clean.
+- Save round trips and tokens.
+
+It's important because blind edits will bite you after 20 minutes of CI unittests! While with this tool, the agent would know directly it missed up.
+
+Another Aspect is that tool calling is expensive (under the hood a single tool call involves multiple rounds between the LLM and its agent)
 
 ## Install
 
