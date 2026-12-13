@@ -1,0 +1,5 @@
+# text_replace: see meta/argument_specs.yml.
+- name: replace text
+  text_replace:
+    edits: '{{ edits }}'
+    validate: '{{ validate | default(omit) }}'

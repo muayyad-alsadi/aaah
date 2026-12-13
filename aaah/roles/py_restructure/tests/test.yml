@@ -1,0 +1,65 @@
+# run from the repo root: .agents/ap.py < .agents/roles/py_restructure/tests/test.yml
+- tempfile: {state: directory, suffix: py_restructure}
+  register: tmp
+- block:
+    - copy:
+        dest: '{{ tmp.path }}/app.py'
+        content: |2
+          def legacy_add(a, b):
+              return a + b
+
+
+          def run():
+              return legacy_add(2, 3)
+    - copy:
+        dest: '{{ tmp.path }}/other.py'
+        content: |2
+          from app import legacy_add
+
+
+          def more():
+              return legacy_add(10, 20)
+    - copy:
+        dest: '{{ tmp.path }}/__init__.py'
+        content: ""
+
+    - name: rewrite legacy_add(a, b) calls across the project
+      include_role: {name: py_restructure}
+      vars:
+        root: '{{ tmp.path }}'
+        pattern: 'legacy_add(${a}, ${b})'
+        goal: '(${a} + ${b})'
+    - slurp: {src: '{{ tmp.path }}/app.py'}
+      register: app1
+    - slurp: {src: '{{ tmp.path }}/other.py'}
+      register: other1
+    - assert:
+        that:
+          - "'return (2 + 3)' in (app1.content | b64decode)"
+          - "'return (10 + 20)' in (other1.content | b64decode)"
+        fail_msg: "restructure failed:\n{{ app1.content | b64decode }}\n---\n{{ other1.content | b64decode }}"
+
+    - name: second run changes nothing
+      include_role: {name: py_restructure}
+      vars:
+        root: '{{ tmp.path }}'
+        pattern: 'legacy_add(${a}, ${b})'
+        goal: '(${a} + ${b})'
+    - assert:
+        that: not _py_restructure_cmd.changed
+        fail_msg: second restructure should not report changed
+
+    - name: missing goal fails spec validation
+      block:
+        - include_role: {name: py_restructure}
+          vars:
+            root: '{{ tmp.path }}'
+            pattern: 'legacy_add(${a}, ${b})'
+        - set_fact: {spec_failed: false}
+      rescue:
+        - set_fact: {spec_failed: true}
+    - assert:
+        that: spec_failed
+        fail_msg: missing goal must fail
+  always:
+    - file: {path: '{{ tmp.path }}', state: absent}

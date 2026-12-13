@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Install dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -e '.[golang,dev]'
+      - name: Lint and type check
+        run: |
+          ruff check .
+          ty check --error-on-warning aaah/cli.py aaah/__init__.py tests
+      - name: Role and CLI unit tests
+        run: |
+          for t in tests/test_*.py aaah/roles/*/tests/test_*.py; do python3 "$t"; done
+      - name: Role Ansible tests
+        run: |
+          for t in aaah/roles/*/tests/test.yml; do aaah < "$t"; done
+      - name: Build & check package
+        run: |
+          python3 -m build
+          python3 -m twine check dist/*
