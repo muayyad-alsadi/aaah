@@ -42,7 +42,9 @@ class TestInit(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             agents = (cwd / "AGENTS.md").read_text(encoding="utf-8")
             ansible_md = (cwd / "docs" / "agents" / "ansible.md").read_text(encoding="utf-8")
-            self.assertIn("<!-- BEGIN aaah -->", agents)
+            self.assertIn("## Agent Tooling (aaah)", agents)
+            self.assertIn("<!-- /aaah -->", agents)
+            self.assertNotIn("Drop this section", agents)
             self.assertIn("py_refactor", agents)
             self.assertIn("py_refactor", ansible_md)
 

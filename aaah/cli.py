@@ -321,10 +321,12 @@ def _build_init_tasks(lang: str) -> str:
         '        content: "# AGENTS.md\\n"\n'
         "    - blockinfile:\n"
         f"        path: {json.dumps(str(dest_agents))}\n"
-        '        marker: "<!-- {mark} aaah -->"\n'
+        '        marker: "{mark}"\n'
+        '        marker_begin: "## Agent Tooling (aaah)"\n'
+        '        marker_end: "<!-- /aaah -->"\n'
         "        insertafter: EOF\n"
         "        block: !unsafe |2\n"
-        f"{indented}\n"
+        f"\n{indented}\n"
     )
 
 
