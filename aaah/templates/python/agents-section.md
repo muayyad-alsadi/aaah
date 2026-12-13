@@ -1,34 +1,24 @@
 <!-- Drop this section into the target Python project's AGENTS.md -->
 
 - Agents MUST make all file creates, edits, refactors, and deletes through
-  `aaah <<'YML'` (`pip3 install aaah`). Do not fall back to native file-edit
-  or `rm` tools unless `aaah` itself fails to run; if you depart, quote the
-  error in your report. See [docs/agents/ansible.md](docs/agents/ansible.md)
-  for details and run `aaah --roles` for available roles.
-  - **One round trip:** put all related edits, deletes, and validations in
-    one batch.
-  - **Safe deletes:** MUST use `file: {path: P, state: absent}`, never
-    `rm -rf`.
-  - **Literal edits (fast, in-process):** use the `- text_replace:` action
-    directly (`old_text`/`new_text` with `!unsafe` for short, unindented
-    edits; `new_text: ""` deletes a block; `old`/`new` files +
-    `--cleanup "$d"` for large or indented multi-line blocks). Note that YAML
-    `!unsafe |2` strips 2 spaces past the parent key, so add leading code
-    spaces on top of that—or use `old`/`new` files instead of counting spaces.
-    `text_replace` runs in-process, fails loudly on 0 or 2+ matches (printing
-    an indent-shift hint when only indentation differs), and supports
-    `validate: 'python3 -m py_compile %s'` before atomic write.
-  - **Python refactors:** use `py_refactor` (`rename`, `move`, `signature`,
-    `extract`, `inline`, `imports`, `use_function`, `local_to_field`,
-    `introduce_factory`) and `py_restructure` (`pattern` -> `goal`).
-  - **Validate vs `--verify`:** always pass
-    `validate: 'python3 -m py_compile %s'` on `.py` `copy` and `text_replace`
-    tasks (catches syntax errors before tests). Pass `--verify` when a batch
-    includes `lineinfile`, `blockinfile`, `replace`, or AST refactors
-    (`py_refactor`, `py_restructure`); plain `aaah <<'YML'` is enough for
-    pure `copy`/`text_replace`/`file` batches. During `--verify` pass 2,
-    `aaah` automatically skips `assert` and read-only (`changed_when: false`)
-    `command`/`shell` tasks so they run only once.
+  `aaah` (`pip3 install aaah`). Do not fall back to native file-edit or `rm`
+  tools unless `aaah` itself fails to run; if you depart, quote the error in
+  your report. See [docs/agents/ansible.md](docs/agents/ansible.md) for
+  details and run `aaah --roles` for available roles.
+  - **Single-file fast edits (~25 ms, zero YAML indent tax):** use
+    `aaah edit <path> [--fix-imports] [--diff] <<'PATCH'` with
+    `<<<OLD` / `===` / `>>>` blocks, `aaah write <path> <<'EOF'`,
+    `aaah rm <path>...`, and `aaah undo`.
+  - **Auto-validation:** `.py` (in-process `compile`), `.json`, `.yml`, and
+    `.go` (`gofmt -e`) are validated automatically before atomic write
+    (opt out with `--no-validate` or `validate: false`).
+  - **Multi-file batches:** use `aaah <<'YML'` (runs on the pure-Python fast
+    path when using `text_replace`/`copy`/`file`, commits per file atomically,
+    and treats `old_text`/`new_text` as literal without needing `!unsafe`).
+  - **Python refactors:** use `aaah --verify <<'YML'` with `py_refactor`
+    (`rename`, `move`, `signature`, `extract`, `inline`, `imports`,
+    `use_function`, `local_to_field`, `introduce_factory`) and
+    `py_restructure` (`pattern` -> `goal`).
 
 ```bash
 # Fast literal Python edit + delete (in-process text_replace + per-edit py_compile)

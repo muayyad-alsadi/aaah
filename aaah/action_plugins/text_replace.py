@@ -2,27 +2,12 @@
 
 from __future__ import annotations
 
-import importlib.util
-from pathlib import Path
+import os
 from typing import Any
 
 from ansible.plugins.action import ActionBase
 
-_MOD: Any = None
-
-
-def _load_module() -> Any:
-    global _MOD
-    if _MOD is not None:
-        return _MOD
-    path = Path(__file__).resolve().parent.parent / "roles" / "text_replace" / "files" / "text_replace.py"
-    spec = importlib.util.spec_from_file_location("_ap_text_replace", path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot load {path}")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    _MOD = mod
-    return mod
+from aaah.fast import run_text_replace_batch
 
 
 class ActionModule(ActionBase):
@@ -33,10 +18,25 @@ class ActionModule(ActionBase):
         args = self._task.args or {}
         edits = args.get("edits")
         validate = args.get("validate")
+        autofix = bool(args.get("autofix", False))
+        atomic = bool(args.get("atomic", False))
+        show_diff = bool(self._play_context.diff) or os.environ.get("AAAH_DIFF") == "1"
         mode = "check" if self._play_context.check_mode else "apply"
         try:
-            mod = _load_module()
-            res = mod.run_batch(edits, mode=mode, validate=validate)
+            res = run_text_replace_batch(
+                edits,
+                mode=mode,
+                validate=validate,
+                autofix=autofix,
+                atomic=atomic,
+                show_diff=show_diff,
+            )
         except Exception as exc:
             return {"failed": True, "msg": str(exc)}
-        return {"changed": res["changed"] > 0, "changed_edits": res["changed"]}
+        out: dict[str, Any] = {
+            "changed": res["changed"] > 0,
+            "changed_edits": res["changed"],
+        }
+        if res["diffs"]:
+            out["diff_text"] = "\n".join(res["diffs"])
+        return out

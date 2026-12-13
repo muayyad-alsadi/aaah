@@ -23,7 +23,7 @@ jobs:
       - name: Lint and type check
         run: |
           ruff check .
-          ty check --error-on-warning aaah/cli.py aaah/__init__.py tests
+          ty check --error-on-warning aaah/cli.py aaah/fast.py aaah/__init__.py tests
       - name: Role and CLI unit tests
         run: |
           for t in tests/test_*.py aaah/roles/*/tests/test_*.py; do python3 "$t"; done

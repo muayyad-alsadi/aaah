@@ -43,17 +43,32 @@ pip3 install 'aaah[golang]'
 aaah --init
 aaah --init golang
 
+# Fast single-file edit (~25 ms, zero YAML indent tax, auto-validates .py/.go/.json/.yml)
+aaah edit app.py --fix-imports --diff <<'PATCH'
+<<<OLD
+return err
+===
+return f"error: {err}"
+>>>
+PATCH
+
+# Fast atomic write, safe delete, and undo
+aaah write notes.py <<'EOF'
+PORT = 8080
+EOF
+aaah rm tmp/old.txt
+aaah undo
+
 # List bundled and project-local roles
 aaah --roles
 
-# Run an atomic literal edit with pre-write validation
+# Multi-file literal YAML batch (runs on pure-Python fast path automatically)
 aaah <<'YML'
 - text_replace:
-    validate: 'python3 -m py_compile %s'
     edits:
       - path: app.py
-        old_text: !unsafe 'return err'
-        new_text: !unsafe 'return f"error: {err}"'
+        old_text: 'return err'
+        new_text: 'return f"error: {err}"'
 YML
 
 # Run a Python AST refactor and verify idempotency

@@ -5,10 +5,10 @@
     - name: create sample files (Go, Markdown, CRLF, inline, duplicate)
       copy: {dest: '{{ tmp.path }}/{{ item.0 }}', content: '{{ item.1 }}'}
       loop: !unsafe
-        - [a.go, "func f() {\n\treturn err\n}\n"]
+        - [a.go, "package p\n\nfunc f() {\n\treturn err\n}\n"]
         - [1.old, "\treturn err\n"]
         - [1.new, "\treturn fmt.Errorf(\"{{ x }} {% raw %} {# c #} \\1 \\\\d %w\", err)\n"]
-        - [want.a.go, "func f() {\n\treturn fmt.Errorf(\"{{ x }} {% raw %} {# c #} \\1 \\\\d %w\", err)\n}\n"]
+        - [want.a.go, "package p\n\nfunc f() {\n\treturn fmt.Errorf(\"{{ x }} {% raw %} {# c #} \\1 \\\\d %w\", err)\n}\n"]
         - [b.md, "# T\n## Usage\n## API\n"]
         - [2.old, "## Usage\n"]
         - [2.new, "## Usage\n\nRun it.\n"]
@@ -29,7 +29,7 @@
       include_role: {name: text_replace}
       vars:
         edits:
-          - {path: '{{ tmp.path }}/a.go', old: '{{ tmp.path }}/1.old', new: '{{ tmp.path }}/1.new'}
+          - {path: '{{ tmp.path }}/a.go', old: '{{ tmp.path }}/1.old', new: '{{ tmp.path }}/1.new', validate: false}
           - {path: '{{ tmp.path }}/b.md', old: '{{ tmp.path }}/2.old', new: '{{ tmp.path }}/2.new'}
           - {path: '{{ tmp.path }}/c.txt', old: '{{ tmp.path }}/3.old', new: '{{ tmp.path }}/3.new'}
           - {path: '{{ tmp.path }}/c.txt', old: '{{ tmp.path }}/4.old', new: '{{ tmp.path }}/4.new'}

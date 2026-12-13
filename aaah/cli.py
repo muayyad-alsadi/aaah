@@ -1,30 +1,25 @@
 #!/usr/bin/env python3
-"""aaah: run Ansible tasks from stdin against the current directory.
+"""aaah: Ansible as a Harness — atomic edits, validation, and AST refactoring.
 
 Usage:
 
-    aaah <<'YML'                                # bare task list on stdin
-    - text_replace:
-        validate: 'python3 -m py_compile %s'
-        edits:
-          - path: app.py
-            old_text: !unsafe 'return err'
-            new_text: !unsafe 'return f"fail: {err}"'
-    YML
+    aaah edit app.py <<'PATCH'                  # fast (~25 ms), zero YAML indent tax
+    <<<OLD
+    return err
+    ===
+    return f"fail: {err}"
+    >>>
+    PATCH
+    aaah write notes.py <<'EOF'                 # atomic write + auto-validation
+    PORT = 8080
+    EOF
+    aaah rm tmp/old.txt                         # safe delete inside cwd (+ undo)
+    aaah undo [--list]                          # revert the last edit/write/rm
     aaah --init [python|golang]                 # wire AGENTS.md & docs/agents/ansible.md
-    aaah --verify --cleanup "$d" -e "d=$d" <<'YML'
-    aaah --check --diff <<'YML'                 # ansible-playbook flags pass on
-    aaah site.yml                               # a playbook file runs as usual
     aaah --roles                                # list bundled and project roles
-
-Flags handled by aaah:
-    --init [LANG]    Wire AGENTS.md and docs/agents/ansible.md using aaah itself.
-                     Auto-detects golang (go.mod) or python when LANG is omitted.
-    --verify         Run apply, then rerun in --check mode in the same process
-                     and fail if --check still reports changes.
-    --cleanup DIR    Remove DIR in a finally block after the run.
-    --roles          List available roles with their descriptions and vars.
-    --version        Print aaah version and exit.
+    aaah <<'YML'                                # bare task list (fast path or Ansible)
+    aaah --verify <<'YML'                       # apply + idempotency --check pass
+    aaah site.yml                               # full Ansible playbook file
 """
 
 from __future__ import annotations
@@ -44,6 +39,20 @@ from pathlib import Path
 from typing import Any
 
 from aaah import __version__
+from aaah.fast import (
+    FastEditError,
+    apply_undo,
+    can_run_fast_yaml,
+    format_diff,
+    list_undo,
+    load_yaml_literal,
+    parse_delimited_edits,
+    record_undo,
+    run_fast_yaml,
+    run_text_replace_batch,
+    safe_remove,
+    validate_and_write,
+)
 
 HERE = Path(__file__).resolve().parent
 TEMPLATES = HERE / "templates"
@@ -113,6 +122,160 @@ def _list_roles() -> int:
                 for k, v in main_ep.get("options", {}).items()
             )
             print(f"- `{rname}`: {main_ep['short_description']} Vars: {opts}.")
+    return 0
+
+
+def _run_edit_cmd(argv: list[str]) -> int:
+    """Fast single-file edit subcommand: aaah edit <path> [flags] <<'PATCH'."""
+    path: str | None = None
+    autofix = False
+    validate: str | bool | None = None
+    show_diff = os.environ.get("AAAH_DIFF") == "1"
+    check = False
+    idx = 0
+    while idx < len(argv):
+        arg = argv[idx]
+        if arg in ("--fix-imports", "--autofix"):
+            autofix = True
+        elif arg == "--no-validate":
+            validate = False
+        elif arg == "--validate" and idx + 1 < len(argv):
+            validate = argv[idx + 1]
+            idx += 1
+        elif arg.startswith("--validate="):
+            validate = arg.split("=", 1)[1]
+        elif arg in ("--diff", "-D"):
+            show_diff = True
+        elif arg in ("--check", "-C"):
+            check = True
+        elif not arg.startswith("-") and path is None:
+            path = arg
+        else:
+            sys.exit(f"aaah edit: unexpected argument {arg!r}")
+        idx += 1
+    if not path:
+        sys.exit("aaah edit: usage: aaah edit <path> [--fix-imports] [--diff] <<'PATCH'")
+    if sys.stdin.isatty():
+        sys.exit("aaah edit: provide <<<OLD / === / >>> blocks on stdin")
+    try:
+        edits = parse_delimited_edits(path, sys.stdin.read())
+        res = run_text_replace_batch(
+            edits,
+            mode="check" if check else "apply",
+            validate=validate,
+            autofix=autofix,
+            show_diff=show_diff,
+        )
+    except FastEditError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    changed = 1 if res["changed"] > 0 else 0
+    print(f"edit [{path}]: {'changed 1' if changed else 'ok'}")
+    for diff in res["diffs"]:
+        print(diff)
+    return 0
+
+
+def _run_write_cmd(argv: list[str]) -> int:
+    """Fast atomic write subcommand: aaah write <path> [flags] <<'EOF'."""
+    path: str | None = None
+    autofix = False
+    validate: str | bool | None = None
+    show_diff = os.environ.get("AAAH_DIFF") == "1"
+    check = False
+    idx = 0
+    while idx < len(argv):
+        arg = argv[idx]
+        if arg in ("--fix-imports", "--autofix"):
+            autofix = True
+        elif arg == "--no-validate":
+            validate = False
+        elif arg == "--validate" and idx + 1 < len(argv):
+            validate = argv[idx + 1]
+            idx += 1
+        elif arg.startswith("--validate="):
+            validate = arg.split("=", 1)[1]
+        elif arg in ("--diff", "-D"):
+            show_diff = True
+        elif arg in ("--check", "-C"):
+            check = True
+        elif not arg.startswith("-") and path is None:
+            path = arg
+        else:
+            sys.exit(f"aaah write: unexpected argument {arg!r}")
+        idx += 1
+    if not path:
+        sys.exit("aaah write: usage: aaah write <path> [--no-validate] [--diff] <<'EOF'")
+    if sys.stdin.isatty():
+        sys.exit("aaah write: provide file content on stdin")
+    data = sys.stdin.buffer.read()
+    target = Path(path)
+    old_bytes = target.read_bytes() if target.exists() else None
+    if old_bytes == data and not autofix:
+        print(f"write [{path}]: ok")
+        return 0
+    try:
+        final = validate_and_write(
+            target,
+            data,
+            validate=validate,
+            autofix=autofix,
+            raw_path=path,
+            apply=not check,
+        )
+    except FastEditError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    if not check:
+        record_undo([(target, old_bytes)])
+    print(f"write [{path}]: changed 1")
+    if show_diff:
+        d = format_diff(path, old_bytes or b"", final)
+        if d:
+            print(d)
+    return 0
+
+
+def _run_rm_cmd(argv: list[str]) -> int:
+    """Fast safe delete subcommand: aaah rm <path>... [--check]."""
+    check = False
+    paths: list[str] = []
+    for arg in argv:
+        if arg in ("--check", "-C"):
+            check = True
+        elif arg.startswith("-"):
+            sys.exit(f"aaah rm: unexpected flag {arg!r}")
+        else:
+            paths.append(arg)
+    if not paths:
+        sys.exit("aaah rm: usage: aaah rm <path>...")
+    try:
+        changed = safe_remove(paths, check=check)
+    except FastEditError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    print(f"rm: {'changed ' + str(changed) if changed else 'ok'}")
+    return 0
+
+
+def _run_undo_cmd(argv: list[str]) -> int:
+    """Restore or list recent undo snapshots: aaah undo [--list]."""
+    if argv == ["--list"]:
+        items = list_undo()
+        if not items:
+            print("undo: empty")
+            return 0
+        for line in items:
+            print(line)
+        return 0
+    if argv:
+        sys.exit("aaah undo: usage: aaah undo [--list]")
+    try:
+        restored = apply_undo()
+    except FastEditError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    print(f"undo: restored {', '.join(restored)}")
     return 0
 
 
@@ -213,6 +376,35 @@ def _skip_verify_tasks(ds: object) -> object:
     return ds
 
 
+def _mark_text_replace_unsafe(ds: object) -> object:
+    """Wrap old_text/new_text inside text_replace as AnsibleUnsafeText automatically."""
+    try:
+        from ansible.utils.unsafe_proxy import wrap_var  # type: ignore[import-untyped]
+    except ImportError:
+        return ds
+
+    def walk(node: object) -> None:
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+            return
+        if not isinstance(node, dict):
+            return
+        tr = node.get("text_replace")
+        if isinstance(tr, dict) and isinstance(tr.get("edits"), list):
+            for edit in tr["edits"]:
+                if isinstance(edit, dict):
+                    for field in ("old_text", "new_text"):
+                        if isinstance(edit.get(field), str):
+                            edit[field] = wrap_var(edit[field])
+        for key in ("tasks", "pre_tasks", "post_tasks", "handlers", "block", "rescue", "always"):
+            if key in node:
+                walk(node[key])
+
+    walk(ds)
+    return ds
+
+
 def as_playbook(data: object) -> object:
     """Wrap a bare task list in a localhost play; keep a playbook as is."""
     if (
@@ -271,13 +463,69 @@ def _split_aaah_flags(
     return init_mode, verify, init_lang, cleanups, rest
 
 
-def main(argv: list[str]) -> None:
-    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
-    if argv == ["--version"]:
+def _try_fast_stdin(argv: list[str]) -> tuple[bool, int, str | None]:
+    """Try running a pure literal YAML stdin batch without importing Ansible.
+
+    Returns (handled, exit_code, cached_stdin_source).
+    """
+    init_mode, verify, _, cleanups, rest = _split_aaah_flags(argv)
+    if init_mode or verify:
+        return False, 0, None
+    allowed_fast_flags = {"--check", "-C", "--diff", "-D"}
+    if any(arg not in allowed_fast_flags for arg in rest):
+        return False, 0, None
+    if sys.stdin.isatty():
+        return False, 0, None
+    source = sys.stdin.read()
+    if not source.strip():
+        sys.exit("aaah: no tasks on stdin")
+    try:
+        parsed = load_yaml_literal(source)
+    except Exception:  # noqa: BLE001
+        return False, 0, source
+    if not can_run_fast_yaml(parsed):
+        return False, 0, source
+    check = "--check" in rest or "-C" in rest
+    show_diff = "--diff" in rest or "-D" in rest or os.environ.get("AAAH_DIFF") == "1"
+    try:
+        rc = run_fast_yaml(parsed, check=check, show_diff=show_diff)
+    except FastEditError as exc:
+        print(str(exc), file=sys.stderr)
+        rc = 2
+    finally:
+        for path in cleanups:
+            shutil.rmtree(path, ignore_errors=True)
+    return True, rc, source
+
+
+def _dispatch_subcommand(argv: list[str]) -> int | None:
+    """Handle pure-Python fast subcommands before importing Ansible."""
+    if not argv:
+        return None
+    cmd = argv[0]
+    if cmd == "--version" and len(argv) == 1:
         print(f"aaah {__version__}")
+        return 0
+    if cmd == "--roles" and len(argv) == 1:
+        return _list_roles()
+    if cmd == "edit":
+        return _run_edit_cmd(argv[1:])
+    if cmd == "write":
+        return _run_write_cmd(argv[1:])
+    if cmd == "rm":
+        return _run_rm_cmd(argv[1:])
+    if cmd == "undo":
+        return _run_undo_cmd(argv[1:])
+    return None
+
+
+def main(argv: list[str], *, pre_read_stdin: str | None = None) -> None:
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sub_rc = _dispatch_subcommand(argv)
+    if sub_rc is not None:
+        if sub_rc != 0:
+            raise SystemExit(sub_rc)
         return
-    if argv == ["--roles"]:
-        raise SystemExit(_list_roles())
 
     bootstrap()
     from aaah.ap_hack import (
@@ -310,6 +558,7 @@ def main(argv: list[str]) -> None:
             ds = orig_from_file(self, file_name, *args, **kwargs)
             if self.path_dwim(file_name) == VIRTUAL:
                 ds = as_playbook(ds)
+            ds = _mark_text_replace_unsafe(ds)
             if os.environ.get("AP_FAIL_ON_CHANGE") == "1":
                 ds = _skip_verify_tasks(ds)
             return ds
@@ -327,6 +576,7 @@ def main(argv: list[str]) -> None:
 
         def from_file(self: Any, file_name: str, *args: Any, **kwargs: Any) -> Any:
             ds = orig_from_file(self, file_name, *args, **kwargs)
+            ds = _mark_text_replace_unsafe(ds)
             if os.environ.get("AP_FAIL_ON_CHANGE") == "1":
                 ds = _skip_verify_tasks(ds)
             return ds
@@ -383,9 +633,12 @@ def main(argv: list[str]) -> None:
             args.append(str(init_tmp))
         elif not _has_playbook_arg(args):
             use_stdin = True
-            if sys.stdin.isatty():
-                sys.exit("aaah: give tasks on stdin, or a playbook file")
-            source = sys.stdin.read()
+            if pre_read_stdin is not None:
+                source = pre_read_stdin
+            else:
+                if sys.stdin.isatty():
+                    sys.exit("aaah: give tasks on stdin, or a playbook file")
+                source = sys.stdin.read()
             if not source.strip():
                 sys.exit("aaah: no tasks on stdin")
             patch(source)
@@ -412,15 +665,22 @@ def main(argv: list[str]) -> None:
 
 
 def entry() -> None:
-    """Console script entry point with fast_exit when Ansible is loaded."""
+    """Console script entry point: pure-Python fast path first, Ansible when needed."""
     argv = sys.argv[1:]
-    if argv in (["--version"], ["--roles"]):
-        main(argv)
+    sub_rc = _dispatch_subcommand(argv)
+    if sub_rc is not None:
+        if sub_rc != 0:
+            raise SystemExit(sub_rc)
+        return
+    handled, rc, cached = _try_fast_stdin(argv)
+    if handled:
+        if rc != 0:
+            raise SystemExit(rc)
         return
     bootstrap()
     from aaah.ap_hack import fast_exit
 
-    fast_exit(main, argv)
+    fast_exit(lambda a: main(a, pre_read_stdin=cached), argv)
 
 
 if __name__ == "__main__":
