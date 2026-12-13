@@ -1,7 +1,8 @@
-"""Markdown stdout callback for AI agents, tuned for minimal tokens and high signal."""
+"""Markdown stdout callback for AI agents, tuned for minimal tokens and idempotency clarity."""
 
 import json
 import os
+from pathlib import Path
 
 from ansible import context
 from ansible.plugins.callback import CallbackBase
@@ -11,7 +12,7 @@ name: agent_md
 type: stdout
 short_description: Compact markdown output for AI agents
 description:
-  - One line per task with counts, target paths, and error details; hides clean plumbing and clean --verify passes.
+  - One explicit idempotency summary line on happy runs; full per-task log on any failure, skip, warning, debug, diff, check, or verify drift.
 '''
 
 TAIL_LINES = 15    # last N lines of stderr/stdout kept per error
@@ -21,6 +22,7 @@ DIFF_LINES = 200   # cap on diff lines kept per task
 MAX_TARGETS = 4    # max target paths/labels shown inline per task
 
 KEYS = ('changed', 'ok', 'failed', 'ignored', 'skipped')
+SUMMARY_KEYS = ('changed', 'ok', 'skipped', 'failed')
 QUIET_ACTIONS = frozenset({
     'include_role',
     'ansible.builtin.include_role',
@@ -48,24 +50,28 @@ class CallbackModule(CallbackBase):
         self._errs = []
         self._tot = dict.fromkeys(KEYS, 0)
         self._verify = os.environ.get('AP_FAIL_ON_CHANGE') == '1'
+        self._verbose = os.environ.get('AAAH_VERBOSE') == '1'
         self._buf = []
+        self._has_detail = False
+        self._first_failed_task = 0
+        self._first_failed_title = ''
 
     # ---------- output ----------
 
     def _out(self, s):
-        if self._verify:
-            self._buf.append(s)
-        else:
-            self._display.display(s)
+        self._buf.append(s)
 
     @staticmethod
-    def _line(c, *, include_zero_changed=False):
-        parts = [
-            f'{k} {c[k]}'
-            for k in KEYS
-            if c[k] or (include_zero_changed and k == 'changed')
-        ]
-        return ', '.join(parts) if parts else 'changed 0, ok 0'
+    def _line(c):
+        parts = [f'{k} {c[k]}' for k in KEYS if c[k]]
+        return ', '.join(parts) if parts else 'ok 0'
+
+    @staticmethod
+    def _summary_line(c):
+        parts = [f'{k} {c[k]}' for k in SUMMARY_KEYS]
+        if c['ignored']:
+            parts.append(f"ignored {c['ignored']}")
+        return ', '.join(parts)
 
     @staticmethod
     def _short_action(task):
@@ -99,6 +105,9 @@ class CallbackModule(CallbackBase):
             return
         for k in KEYS:
             self._tot[k] += self._cur[k]
+        if self._cur['failed'] > 0 and self._first_failed_task == 0:
+            self._first_failed_task = self._n
+            self._first_failed_title = self._task_title(self._task)
         if not self._is_quiet():
             action = getattr(self._task, 'action', '') or ''
             is_check = bool(context.CLIARGS.get('check'))
@@ -113,6 +122,8 @@ class CallbackModule(CallbackBase):
                 )
                 else ''
             )
+            if noop or self._errs:
+                self._has_detail = True
             title = self._task_title(self._task)
             targets = self._format_targets()
             self._out(f"t{self._n} {title}{targets}: {self._line(self._cur)}{noop}")
@@ -306,9 +317,15 @@ class CallbackModule(CallbackBase):
                 v = json.dumps(v, default=str)
             self._errs.extend('> ' + ln for ln in self._debug_lines(v))
 
+    def _record_diff_text(self, r):
+        diff_text = r._result.get('diff_text')
+        if isinstance(diff_text, str) and diff_text:
+            self._errs.extend(diff_text.splitlines())
+
     def v2_runner_on_ok(self, r):
         self._count(r)
         self._debug(r)
+        self._record_diff_text(r)
 
     def v2_runner_on_skipped(self, r):
         # Ansible strips 'skipped' from the result before this call
@@ -321,26 +338,57 @@ class CallbackModule(CallbackBase):
         self._count(r, unreachable=True)
 
     def v2_playbook_on_no_hosts_matched(self):
+        self._has_detail = True
         self._out('> no hosts matched')
 
     # ---------- end ----------
 
+    def _write_failure_meta(self):
+        meta_path = os.environ.get('AAAH_META_FILE')
+        if not meta_path or self._first_failed_task == 0:
+            return
+        Path(meta_path).write_text(
+            json.dumps({
+                'failed_task': self._first_failed_task,
+                'failed_title': self._first_failed_title,
+            }),
+            encoding='utf-8',
+        )
+
+    def _is_happy(self):
+        return (
+            not self._verbose
+            and not self._has_detail
+            and not context.CLIARGS.get('check')
+            and not context.CLIARGS.get('diff')
+            and self._tot['failed'] == 0
+            and self._tot['ignored'] == 0
+            and self._tot['skipped'] == 0
+        )
+
     def v2_playbook_on_stats(self, stats):
         self._flush()
+        self._write_failure_meta()
         if self._verify:
             if self._tot['changed'] == 0 and self._tot['failed'] == 0:
-                self._display.display('verify: ok')
+                if self._verbose:
+                    self._display.display('verify: ok (changed 0)')
                 return
             for line in self._buf:
                 self._display.display(line)
             self._display.display('# summary (check mode)')
-            self._display.display(self._line(self._tot, include_zero_changed=True))
+            self._display.display(self._summary_line(self._tot))
             if self._tot['changed'] > 0:
                 self._display.display(
                     f"> verify failed: --check still changed {self._tot['changed']} task(s)"
                 )
                 raise SystemExit(2)
             return
+        if self._is_happy():
+            self._display.display(self._summary_line(self._tot))
+            return
+        for line in self._buf:
+            self._display.display(line)
         check = ' (check mode)' if context.CLIARGS.get('check') else ''
         self._display.display(f'# summary{check}')
-        self._display.display(self._line(self._tot, include_zero_changed=True))
+        self._display.display(self._summary_line(self._tot))

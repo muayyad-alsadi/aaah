@@ -1,70 +1,52 @@
-# `aaah`: act with Ansible tasks (Go)
+# `aaah` Reference (Go)
 
-**Make all file creates, edits, Go refactors, and deletes through
-`aaah <<'YML'`.** Install with `pip3 install 'aaah[golang]'` (requires `go`
-and `gofmt` on `PATH`; `gopls` and `rf` run via pinned `go run` when not
-installed). Plan related edits, creates, deletes, refactors, and asserts into
-one idempotent Ansible task list instead of a chain of single-file round
-trips. Run `aaah --roles` to list all available roles.
+`aaah` runs idempotent Ansible task lists for authoring code edits, creates,
+refactors, and deletes (`pip3 install 'aaah[golang]'`; requires `go` and
+`gofmt` on `PATH`). Run `aaah --roles` to list all bundled and project-local
+roles (`.agents/roles/`).
 
-## Run, validate, and verify
+## `aaah`-Specific Behavior
 
-- **Fast path vs full Ansible:** `aaah <<'YML'` accepts a bare YAML task list
-  on stdin. Pure `text_replace`, literal `copy`, and `file`
-  (`absent`/`directory`) batches run in pure Python (~25 ms) with no new
-  syntax. Any batch with `include_role`, `lineinfile`, `blockinfile`,
-  `replace`, `when`, `register`, or `--verify` runs through `ansible-core`
-  automatically.
-- **Plain run vs `--verify`:** use `aaah <<'YML'` for pure `copy`,
-  `text_replace`, and `file` batches. Use `aaah --verify <<'YML'` when a
-  batch includes `lineinfile`, `blockinfile`, `replace`, or AST refactors
-  (`--verify` reruns `--check` in the same process, auto-skipping `assert`
-  and unregistered read-only `changed_when: false` `command`/`shell` tasks,
-  and fails with exit 2 if anything still changes).
-- **Auto-validation:** `.go` (`gofmt -e`), `.py`, `.json`, and `.yml` validate
-  automatically before atomic write. Pass `validate: false` to opt out, or
-  `validate: '<cmd> %s'` for custom checks.
-- **Per-file atomic commits & retry safety:** `text_replace` commits each
-  file atomically as its edits pass so a 1-edit miss in file 3 does not
-  discard files 1–2; on failure it prints which files committed plus an
-  indent-shift or closest-window unified diff so you only retry the failed
-  edit. Pass `atomic: true` for all-or-nothing cross-file batches.
-- **In-flight import cleanup:** pass `autofix: true` on `text_replace` or
-  `copy` to run `goimports -w` (or `gofmt -w`) before atomic swap.
-- **Quote the tag:** always use `<<'YML'` so the shell does not expand `$` or
-  backticks.
-- **Flags:** `--check --diff` (preview), `-e k=v` (vars), `--cleanup "$d"`
-  (deletes temp dir `$d` when done), `--roles` (list roles), `aaah undo`
-  (reverts last batch from `.aaah/undo/`), or `aaah site.yml`.
-- **Safe deletes:** use `file: {path: P, state: absent}`, never `rm -rf`.
+- **Bare task list on stdin:** pipe a bare YAML task list (`aaah <<'YML'`;
+  quote `YML` so bash does not expand `$` or backticks). Full playbooks
+  (`aaah site.yml`) also work.
+- **Automatic idempotency check:** every run applies, then reruns `--check`
+  in the same warm process and exits 2 if any task still changes. Pass
+  `--no-verify` (or `AAAH_NO_VERIFY=1`) to opt out.
+- **Token-minimal output:** clean runs emit one explicit line
+  (`changed N, ok N, skipped 0, failed 0`). Failures, skips, warnings,
+  `debug`, `--check`, `--diff`, or `AAAH_VERBOSE=1` expand the full task log.
+- **Auto-validation:** `copy` and `text_replace` validate `.go` (`gofmt -e`),
+  `.py`, `.json`, and `.yml` before atomic write. Pass `validate: false` to
+  opt out, or `validate: '<cmd> %s'` for a custom check.
+- **Failure recovery:** failed stdin batches save to `.aaah/last.yml`. Fix
+  the failed edit and run `aaah --retry` (or `aaah --retry --from-failed` /
+  `--from N`). `text_replace` commits per file by default (`atomic: true` for
+  all-or-nothing) and prints indent-shift or closest-window diffs.
+- **Undo & imports:** `autofix: true` on `text_replace` runs `goimports -w`
+  (or `gofmt -w`) before atomic swap. `aaah undo [--list]` reverts the last
+  `text_replace` batch from `.aaah/undo/`.
+- **Flags:** `--no-verify`, `--retry`, `--from-failed`, `--from N`,
+  `--check`, `--diff`, `-e k=v`, `--cleanup "$d"`, `--roles`, `aaah undo`.
 
-## Bundled roles
+## Bundled Roles
 
-- `text_replace`: Replace literal text byte for byte (inline or from files);
-  fails on 0 or 2+ matches. Vars: `edits`, `validate`?, `autofix`?, `atomic`?.
-- `go_move`: Move one Go function or method to another Go file. Vars:
-  `go_dest`, `go_func`, `go_src`.
-- `go_refactor`: Refactor Go code across the module with `gopls` and `go fix`.
-  Vars: `expr`?, `lines`?, `op`, `path`, `root`?, `symbol`?, `to`?.
-- `go_restructure`: Rewrite Go code patterns with `gofmt -r` or `rsc.io/rf`.
-  Vars: `goal`?, `paths`?, `pattern`?, `root`?, `script`?.
-
-Project-specific roles under `.agents/roles/` are discovered automatically.
+- `text_replace`: literal byte-for-byte edits; fails on 0 or 2+ matches.
+  Vars: `edits`, `validate`?, `autofix`?, `atomic`?.
+- `go_move`: move one Go function or method to another file.
+  Vars: `go_src`, `go_dest`, `go_func`.
+- `go_refactor`: module-wide Go AST refactor with `gopls` and `go fix`.
+  Vars: `op`, `path`, `symbol`?, `to`?, `lines`?, `expr`?, `root`?.
+- `go_restructure`: rewrite Go code patterns with `gofmt -r` or `rsc.io/rf`.
+  Vars: `pattern`?, `goal`?, `paths`?, `script`?, `root`?.
 
 ## Recipes
 
 ### 1. Literal Go edits (`text_replace`)
 
-Use `- text_replace:` directly (in-process). It treats `old_text` and
-`new_text` as literal strings without requiring `!unsafe`, handles Go `{ }`,
-tabs, and backticks byte for byte, auto-validates `.go` with `gofmt -e`, and
-reports `ok` when the new text is already present.
-
-- **Counting indentation with `!unsafe |2`:** `|2` strips 2 spaces past the
-  parent key (`old_text:`). Add leading code spaces on top of that
-  (`key_col + 2 + code_indent`). For large deeply-indented blocks, write
-  exact bytes to `$d/1.old` and `$d/1.new`, pass `old`/`new`, and add
-  `--cleanup "$d"`.
+`old_text` and `new_text` are auto-unsafe (literal without `!unsafe`).
+`new_text: ""` deletes. For deeply indented blocks, pass `old`/`new` files
+with `--cleanup "$d"`.
 
 ```bash
 aaah <<'YML'
@@ -72,23 +54,21 @@ aaah <<'YML'
     autofix: true
     edits:
       - path: cmd/app/main.go
-        old_text: !unsafe "\treturn err\n"
-        new_text: !unsafe "\treturn fmt.Errorf(\"open: %w\", err)\n"
+        old_text: "\treturn err\n"
+        new_text: "\treturn fmt.Errorf(\"open: %w\", err)\n"
       - path: cmd/app/main.go
-        old_text: !unsafe "\t// old note\n"
+        old_text: "\t// old note\n"
         new_text: ""
 YML
 ```
 
-### 2. Go refactors (`go_move`, `go_refactor`, `go_restructure`)
+### 2. Go AST refactors (`go_move`, `go_refactor`, `go_restructure`)
 
-All three support `--check`, report `Changed 0` on a second run, and auto-run
-pinned `gopls`/`rf` via `go run` when not on `PATH`. Pass Go symbol names
-(`Func`, `Type`, `Type.Method`, `Type.Field`, `Func:var`, `Type.Method:var`),
-line ranges (`40-55`), or `lines` + `expr`.
+Symbols accept `Func`, `Type`, `Type.Method`, `Type.Field`, `Func:var`, or
+`Type.Method:var`.
 
 ```bash
-aaah --verify <<'YML'
+aaah <<'YML'
 - include_role: {name: go_move}
   vars: {go_src: internal/local/file.go, go_dest: internal/local/file_linux.go, go_func: copyLoop}
 - include_role: {name: go_refactor}
@@ -104,22 +84,16 @@ aaah --verify <<'YML'
 YML
 ```
 
-### 3. Built-in modules, Go braces, and Jinja2 escaping
+### 3. YAML indentation, Go braces & Jinja2 escaping
 
-| Module | Use for |
-| --- | --- |
-| `copy` | New file (`force: false`, `content: !unsafe \|2`, auto-validated) |
-| `lineinfile` | Single key/line (`regexp:` + `line:`, or `search_string:`) |
-| `blockinfile` | Managed block (`marker: "{mark}"`, `marker_begin:`, `marker_end:`) |
-| `replace` | Regex across all matches (escape literals with `regex_escape`) |
-| `file` | `state: directory\|absent\|link\|touch` |
-
-Go single braces (`struct{}{}`, `interface{}`) are safe inside `!unsafe`.
-When mixing Ansible vars with Go template `{{ }}`, do not use `!unsafe`; wrap
-the literal part in `{% raw %}...{% endraw %}`:
+- `|2` strips 2 spaces past its key (`key_col + 2 + code_indent`).
+- Go `{ }` (`struct{}{}`, `interface{}`) is safe inside `!unsafe`.
+- Pure literal `{{ .Host }}` in `copy`/`lineinfile`/`blockinfile`: wrap with
+  `!unsafe`. Mixing Ansible vars with `{{ .Host }}`: use `{% raw %}...{% endraw %}`.
+- Literal `replace`: `{{ old | regex_escape }}` and doubled backslashes.
 
 ```bash
-aaah --verify -e "port=8080" <<'YML'
+aaah -e "port=8080" <<'YML'
 - lineinfile:
     path: config.tmpl
     search_string: !unsafe 'host={{ .Host }}'

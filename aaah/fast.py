@@ -1,4 +1,4 @@
-"""Fast, in-process file editing, validation, autofix, diff, and undo engine for aaah."""
+"""In-process text_replace engine: auto-validation, autofix, closest-window diff, and undo ring."""
 
 from __future__ import annotations
 
@@ -21,30 +21,23 @@ MAX_DIFF_LINES = 40
 UNDO_DIR_NAME = ".aaah/undo"
 
 
-class FastEditError(RuntimeError):
-    """Raised when an edit cannot be loaded, matched, validated, or applied."""
+class _YamlCheckLoader(yaml.SafeLoader):
+    """SafeLoader that accepts Ansible custom tags like !unsafe."""
 
 
-class _LiteralLoader(yaml.SafeLoader):
-    """YAML loader that treats !unsafe as a plain passthrough string."""
-
-
-def _construct_unsafe(loader: yaml.Loader, node: yaml.Node) -> Any:
-    if isinstance(node, yaml.ScalarNode):
-        return loader.construct_scalar(node)
-    if isinstance(node, yaml.SequenceNode):
-        return loader.construct_sequence(node)
+def _construct_ansible_tag(loader: yaml.SafeLoader, _suffix: str, node: yaml.Node) -> Any:
     if isinstance(node, yaml.MappingNode):
         return loader.construct_mapping(node)
-    return None
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node)
+    return loader.construct_scalar(node)
 
 
-_LiteralLoader.add_constructor("!unsafe", _construct_unsafe)
+_YamlCheckLoader.add_multi_constructor("!", _construct_ansible_tag)
 
 
-def load_yaml_literal(source: str) -> Any:
-    """Parse YAML while accepting Ansible's !unsafe tag as plain data."""
-    return yaml.load(source, Loader=_LiteralLoader)  # noqa: S506
+class FastEditError(RuntimeError):
+    """Raised when an edit cannot be loaded, matched, validated, or applied."""
 
 
 def _validate_in_process(data: bytes, raw_path: str, suffix: str) -> bool:
@@ -66,7 +59,7 @@ def _validate_in_process(data: bytes, raw_path: str, suffix: str) -> bool:
         return True
     if suffix in (".yml", ".yaml"):
         try:
-            load_yaml_literal(data.decode("utf-8"))
+            yaml.compose(data.decode("utf-8"))
         except (yaml.YAMLError, UnicodeDecodeError) as exc:
             raise FastEditError(f"{raw_path}: invalid YAML: {exc}") from exc
         return True
@@ -106,6 +99,22 @@ def _run_autofix(tmp_path: Path, suffix: str) -> bytes:
     if cmd is not None:
         subprocess.run(cmd, capture_output=True, text=True, check=False)
     return tmp_path.read_bytes()
+
+
+def _atomic_replace(target: Path, data: bytes) -> None:
+    fd, tmp_name = tempfile.mkstemp(dir=target.parent, suffix=target.suffix)
+    tmp_path = Path(tmp_name)
+    replaced = False
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        if target.exists():
+            shutil.copymode(target, tmp_path)
+        tmp_path.replace(target)
+        replaced = True
+    finally:
+        if not replaced and tmp_path.exists():
+            tmp_path.unlink()
 
 
 def validate_and_write(
@@ -158,22 +167,6 @@ def validate_and_write(
             tmp_path.unlink()
 
 
-def _atomic_replace(target: Path, data: bytes) -> None:
-    fd, tmp_name = tempfile.mkstemp(dir=target.parent, suffix=target.suffix)
-    tmp_path = Path(tmp_name)
-    replaced = False
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-        if target.exists():
-            shutil.copymode(target, tmp_path)
-        tmp_path.replace(target)
-        replaced = True
-    finally:
-        if not replaced and tmp_path.exists():
-            tmp_path.unlink()
-
-
 def _indent_hint(text_str: str, old_str: str) -> str:
     lines = old_str.splitlines(keepends=True)
     non_blank = [line for line in lines if line.strip()]
@@ -192,7 +185,7 @@ def _indent_hint(text_str: str, old_str: str) -> str:
         if text_str.count(shifted) == 1:
             return (
                 f" (hint: matches once if shifted by {delta:+d} spaces; "
-                "check YAML indent or use 'aaah edit')"
+                "check YAML '|2' indent or use old/new files)"
             )
     return ""
 
@@ -209,7 +202,7 @@ def _closest_window_hint(text_str: str, old_str: str) -> str:
     limit = max(1, len(file_lines) - win + 1)
     for idx in range(limit):
         chunk = file_lines[idx : idx + win]
-        ratio = difflib.SequenceMatcher(None, old_lines, chunk).ratio()
+        ratio = difflib.SequenceMatcher(None, old_str, "".join(chunk)).ratio()
         if ratio > best_ratio:
             best_ratio = ratio
             best_idx = idx
@@ -336,7 +329,12 @@ def _load_edit_bytes(edit: dict[str, Any]) -> tuple[str, bytes, bytes, str, str 
 
 
 def _apply_one(raw_path: str, text: bytes, old: bytes, new: bytes, label: str) -> tuple[bytes, bool]:
-    done = new in text if new else old not in text
+    if old == new:
+        return text, False
+    if new:
+        done = (new in text) if (old in new) else (old not in text and new in text)
+    else:
+        done = old not in text
     if done:
         return text, False
     count = text.count(old)
@@ -467,196 +465,3 @@ def run_text_replace_batch(
         "files": committed_files,
         "diffs": diffs,
     }
-
-
-def parse_delimited_edits(path: str, text: str) -> list[dict[str, Any]]:
-    """Parse one or more <<<OLD / === / >>> blocks into text_replace edit dicts."""
-    lines = text.splitlines(keepends=True)
-    edits: list[dict[str, Any]] = []
-    idx = 0
-    while idx < len(lines):
-        if not lines[idx].strip():
-            idx += 1
-            continue
-        if lines[idx].strip() != "<<<OLD":
-            raise FastEditError(f"aaah edit: expected '<<<OLD' on line {idx + 1}")
-        idx += 1
-        old_buf: list[str] = []
-        while idx < len(lines) and lines[idx].strip() != "===":
-            old_buf.append(lines[idx])
-            idx += 1
-        if idx >= len(lines):
-            raise FastEditError("aaah edit: missing '===' separator")
-        idx += 1
-        new_buf: list[str] = []
-        while idx < len(lines) and lines[idx].strip() != ">>>":
-            new_buf.append(lines[idx])
-            idx += 1
-        if idx >= len(lines):
-            raise FastEditError("aaah edit: missing '>>>' terminator")
-        idx += 1
-        edits.append({"path": path, "old_text": "".join(old_buf), "new_text": "".join(new_buf)})
-    if not edits:
-        raise FastEditError("aaah edit: no <<<OLD / === / >>> blocks on stdin")
-    return edits
-
-
-def safe_remove(paths: list[str], *, check: bool = False) -> int:
-    """Safely delete files or directories inside cwd, recording undo snapshots for files."""
-    cwd = Path.cwd().resolve()
-    snapshots: list[tuple[Path, bytes | None]] = []
-    changed = 0
-    for raw in paths:
-        if raw in ("", ".", "..", "/"):
-            raise FastEditError(f"aaah rm: refusing unsafe path {raw!r}")
-        target = (cwd / raw).resolve() if not Path(raw).is_absolute() else Path(raw).resolve()
-        if target == cwd or cwd not in target.parents:
-            raise FastEditError(f"aaah rm: refusing path outside working directory: {raw!r}")
-        if not target.exists() and not target.is_symlink():
-            continue
-        changed += 1
-        if check:
-            continue
-        if target.is_dir() and not target.is_symlink():
-            shutil.rmtree(target)
-        else:
-            if target.is_file() and not target.is_symlink():
-                snapshots.append((target, target.read_bytes()))
-            target.unlink()
-    if snapshots:
-        record_undo(snapshots)
-    return changed
-
-
-_FAST_TASK_ALLOWED_KEYS = frozenset({"name", "text_replace", "copy", "file"})
-_UNSAFE_CONTROL_KEYS = frozenset(
-    {"when", "register", "loop", "notify", "become", "vars", "changed_when", "failed_when"}
-)
-
-
-def _has_jinja(val: object) -> bool:
-    if isinstance(val, str):
-        return "{{" in val or "{%" in val
-    if isinstance(val, list):
-        return any(_has_jinja(item) for item in val)
-    if isinstance(val, dict):
-        return any(_has_jinja(k) or _has_jinja(v) for k, v in val.items())
-    return False
-
-
-def can_run_fast_yaml(tasks: object) -> bool:
-    """Return True when a bare YAML task list can run purely in-process without Ansible."""
-    if not isinstance(tasks, list) or not tasks:
-        return False
-    for item in tasks:
-        if not isinstance(item, dict):
-            return False
-        keys = set(item.keys())
-        if keys & _UNSAFE_CONTROL_KEYS or any(str(k).startswith("with_") for k in keys):
-            return False
-        if not keys.issubset(_FAST_TASK_ALLOWED_KEYS):
-            return False
-        actions = keys - {"name"}
-        if len(actions) != 1:
-            return False
-        action = next(iter(actions))
-        args = item[action]
-        if not isinstance(args, dict):
-            return False
-        if action == "copy":
-            if "content" not in args or "dest" not in args or "src" in args:
-                return False
-            if _has_jinja(args.get("dest")):
-                return False
-        elif action == "file":
-            if args.get("state") not in ("absent", "directory") or "path" not in args:
-                return False
-            if _has_jinja(args.get("path")):
-                return False
-        elif action == "text_replace":
-            edits = args.get("edits")
-            if not isinstance(edits, list):
-                return False
-            for edit in edits:
-                if not isinstance(edit, dict) or _has_jinja(edit.get("path")):
-                    return False
-    return True
-
-
-def run_fast_yaml(
-    tasks: list[dict[str, Any]], *, check: bool = False, show_diff: bool = False
-) -> int:
-    """Execute a pure text_replace/copy/file task list in-process (~25 ms)."""
-    mode = "check" if check else "apply"
-    total_changed = 0
-    total_ok = 0
-    for idx, task in enumerate(tasks, start=1):
-        label = str(task.get("name") or "")
-        if "text_replace" in task:
-            args = task["text_replace"]
-            res = run_text_replace_batch(
-                args["edits"],
-                mode=mode,
-                validate=args.get("validate"),
-                autofix=bool(args.get("autofix", False)),
-                atomic=bool(args.get("atomic", False)),
-                show_diff=show_diff,
-            )
-            did = 1 if res["changed"] > 0 else 0
-            total_changed += did
-            total_ok += 1 - did
-            title = f"t{idx} {label or 'text_replace'}"
-            print(f"{title}: {'changed 1' if did else 'ok 1'}")
-            for diff in res["diffs"]:
-                print(diff)
-        elif "copy" in task:
-            args = task["copy"]
-            dest = Path(str(args["dest"]))
-            force = args.get("force", True)
-            if not force and dest.exists():
-                total_ok += 1
-                print(f"t{idx} {label or f'copy [{dest}]'}: ok 1")
-                continue
-            raw_content = str(args["content"]).encode("utf-8")
-            old_bytes = dest.read_bytes() if dest.exists() else None
-            if old_bytes == raw_content:
-                total_ok += 1
-                print(f"t{idx} {label or f'copy [{dest}]'}: ok 1")
-                continue
-            final_bytes = validate_and_write(
-                dest,
-                raw_content,
-                validate=args.get("validate"),
-                autofix=bool(args.get("autofix", False)),
-                raw_path=str(dest),
-                apply=not check,
-            )
-            if not check:
-                record_undo([(dest, old_bytes)])
-            total_changed += 1
-            print(f"t{idx} {label or f'copy [{dest}]'}: changed 1")
-            if show_diff:
-                d = format_diff(str(dest), old_bytes or b"", final_bytes)
-                if d:
-                    print(d)
-        elif "file" in task:
-            args = task["file"]
-            path = Path(str(args["path"]))
-            state = args["state"]
-            did = 0
-            if state == "directory":
-                if not path.is_dir():
-                    if not check:
-                        path.mkdir(parents=True, exist_ok=True)
-                    did = 1
-            elif state == "absent":
-                did = 1 if safe_remove([str(path)], check=check) > 0 else 0
-            total_changed += did
-            total_ok += 1 - did
-            print(f"t{idx} {label or f'file [{path}]'}: {'changed 1' if did else 'ok 1'}")
-    print("# summary")
-    parts = [f"changed {total_changed}"]
-    if total_ok:
-        parts.append(f"ok {total_ok}")
-    print(", ".join(parts))
-    return 0

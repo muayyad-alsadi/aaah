@@ -26,7 +26,7 @@ test:
         python3 "$t"
     done
     for t in aaah/roles/*/tests/test.yml; do
-        out=$(python3 -m aaah.cli < "$t" 2>&1) || { printf '%s\n' "$out"; echo "FAIL $t" >&2; exit 1; }
+        out=$(python3 -m aaah.cli --no-verify < "$t" 2>&1) || { printf '%s\n' "$out"; echo "FAIL $t" >&2; exit 1; }
         echo "ok   $t"
     done
 

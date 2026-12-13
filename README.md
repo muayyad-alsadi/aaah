@@ -36,9 +36,14 @@ consistent CLI across harnesses:
   - Python (default, via `rope`): `py_refactor`, `py_restructure`.
   - Go (optional `[golang]`, via `gopls`, `gofmt -r`, `rsc.io/rf`):
     `go_move`, `go_refactor`, `go_restructure`.
-- **Idempotency verification (`--verify`):** runs apply, then reruns `--check`
-  in the same process and fails if anything still changes.
-- **Compact Markdown output (`agent_md`):** keeps agent context clean.
+- **Automatic idempotency verification:** every run applies, then reruns
+  `--check` in the same warm process and fails if anything still changes
+  (`--no-verify` to opt out).
+- **Token-minimal output (`agent_md`):** one explicit summary line
+  (`changed N, ok N, skipped 0, failed 0`) on clean runs; full task log
+  only on errors, skips, diffs, or warnings.
+- **Cheap retry on failure:** failed batches save to `.aaah/last.yml`
+  (`aaah --retry --from-failed`), and `aaah undo` reverts the last edit.
 - Save round trips and tokens.
 
 It's important because blind edits will bite you after 20 minutes of CI unittests! While with this tool, the agent would know directly it missed up.
@@ -69,7 +74,7 @@ aaah --init golang
 # List bundled and project-local roles
 aaah --roles
 
-# Planned one-round-trip Ansible task list (pure text_replace/copy/file runs on ~25 ms fast path)
+# Planned one-round-trip Ansible task list (auto-validated + verified idempotent)
 aaah <<'YML'
 - copy:
     dest: notes.py
@@ -80,16 +85,15 @@ aaah <<'YML'
     autofix: true
     edits:
       - path: app.py
-        old_text: !unsafe 'return err'
-        new_text: !unsafe 'return f"error: {err}"'
+        old_text: 'return err'
+        new_text: 'return f"error: {err}"'
+- include_role: {name: py_refactor}
+  vars: {op: rename, path: app.py, symbol: 'run:out', to: output_path}
 - file: {path: tmp/old.txt, state: absent}
 YML
 
-# Run a Python AST refactor and verify idempotency
-aaah --verify <<'YML'
-- include_role: {name: py_refactor}
-  vars: {op: rename, path: app.py, symbol: 'run:out', to: output_path}
-YML
+# Fix a failed batch in .aaah/last.yml and resume from the failed task
+aaah --retry --from-failed
 ```
 
 ## Target Project Docs

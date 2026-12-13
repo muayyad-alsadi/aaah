@@ -1,29 +1,38 @@
 #!/usr/bin/env python3
-"""aaah: Ansible as a Harness — atomic edits, validation, and AST refactoring.
+"""aaah: Ansible as a Harness — idempotent Ansible task runner for AI coding agents.
 
 Usage:
 
-    aaah edit app.py <<'PATCH'                  # fast (~25 ms), zero YAML indent tax
-    <<<OLD
-    return err
-    ===
-    return f"fail: {err}"
-    >>>
-    PATCH
-    aaah write notes.py <<'EOF'                 # atomic write + auto-validation
-    PORT = 8080
-    EOF
-    aaah rm tmp/old.txt                         # safe delete inside cwd (+ undo)
-    aaah undo [--list]                          # revert the last edit/write/rm
+    aaah <<'YML'                                # bare task list on stdin
+    - text_replace:
+        edits:
+          - path: app.py
+            old_text: 'return err'
+            new_text: 'return f"fail: {err}"'
+    YML
+    aaah --no-verify <<'YML'                    # skip automatic idempotency --check pass
+    aaah --retry [--from N | --from-failed]     # retry last failed stdin batch (.aaah/last.yml)
     aaah --init [python|golang]                 # wire AGENTS.md & docs/agents/ansible.md
     aaah --roles                                # list bundled and project roles
-    aaah <<'YML'                                # bare task list (fast path or Ansible)
-    aaah --verify <<'YML'                       # apply + idempotency --check pass
+    aaah undo [--list]                          # revert the last text_replace batch
+    aaah --check --diff <<'YML'                 # ansible-playbook flags pass through
     aaah site.yml                               # full Ansible playbook file
+
+Flags handled by aaah:
+    --no-verify      Skip the automatic --check idempotency pass (or set AAAH_NO_VERIFY=1).
+    --verify         Force the --check idempotency pass on (default).
+    --retry          Re-run the last failed batch saved in .aaah/last.yml.
+    --from N         With --retry, start at 1-based task N (slices bare task list).
+    --from-failed    With --retry, start at the task that failed in the last run.
+    --init [LANG]    Wire AGENTS.md and docs/agents/ansible.md using aaah itself.
+    --cleanup DIR    Remove DIR in a finally block after the run.
+    --roles          List available roles with their descriptions and vars.
+    --version        Print aaah version and exit.
 """
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -39,24 +48,12 @@ from pathlib import Path
 from typing import Any
 
 from aaah import __version__
-from aaah.fast import (
-    FastEditError,
-    apply_undo,
-    can_run_fast_yaml,
-    format_diff,
-    list_undo,
-    load_yaml_literal,
-    parse_delimited_edits,
-    record_undo,
-    run_fast_yaml,
-    run_text_replace_batch,
-    safe_remove,
-    validate_and_write,
-)
+from aaah.fast import FastEditError, apply_undo, list_undo
 
 HERE = Path(__file__).resolve().parent
 TEMPLATES = HERE / "templates"
 LANG_ALIASES = {"py": "python", "python": "python", "go": "golang", "golang": "golang"}
+STATE_DIR_NAME = ".aaah"
 
 
 def _configure_env() -> None:
@@ -122,139 +119,6 @@ def _list_roles() -> int:
                 for k, v in main_ep.get("options", {}).items()
             )
             print(f"- `{rname}`: {main_ep['short_description']} Vars: {opts}.")
-    return 0
-
-
-def _run_edit_cmd(argv: list[str]) -> int:
-    """Fast single-file edit subcommand: aaah edit <path> [flags] <<'PATCH'."""
-    path: str | None = None
-    autofix = False
-    validate: str | bool | None = None
-    show_diff = os.environ.get("AAAH_DIFF") == "1"
-    check = False
-    idx = 0
-    while idx < len(argv):
-        arg = argv[idx]
-        if arg in ("--fix-imports", "--autofix"):
-            autofix = True
-        elif arg == "--no-validate":
-            validate = False
-        elif arg == "--validate" and idx + 1 < len(argv):
-            validate = argv[idx + 1]
-            idx += 1
-        elif arg.startswith("--validate="):
-            validate = arg.split("=", 1)[1]
-        elif arg in ("--diff", "-D"):
-            show_diff = True
-        elif arg in ("--check", "-C"):
-            check = True
-        elif not arg.startswith("-") and path is None:
-            path = arg
-        else:
-            sys.exit(f"aaah edit: unexpected argument {arg!r}")
-        idx += 1
-    if not path:
-        sys.exit("aaah edit: usage: aaah edit <path> [--fix-imports] [--diff] <<'PATCH'")
-    if sys.stdin.isatty():
-        sys.exit("aaah edit: provide <<<OLD / === / >>> blocks on stdin")
-    try:
-        edits = parse_delimited_edits(path, sys.stdin.read())
-        res = run_text_replace_batch(
-            edits,
-            mode="check" if check else "apply",
-            validate=validate,
-            autofix=autofix,
-            show_diff=show_diff,
-        )
-    except FastEditError as exc:
-        print(str(exc), file=sys.stderr)
-        return 2
-    changed = 1 if res["changed"] > 0 else 0
-    print(f"edit [{path}]: {'changed 1' if changed else 'ok'}")
-    for diff in res["diffs"]:
-        print(diff)
-    return 0
-
-
-def _run_write_cmd(argv: list[str]) -> int:
-    """Fast atomic write subcommand: aaah write <path> [flags] <<'EOF'."""
-    path: str | None = None
-    autofix = False
-    validate: str | bool | None = None
-    show_diff = os.environ.get("AAAH_DIFF") == "1"
-    check = False
-    idx = 0
-    while idx < len(argv):
-        arg = argv[idx]
-        if arg in ("--fix-imports", "--autofix"):
-            autofix = True
-        elif arg == "--no-validate":
-            validate = False
-        elif arg == "--validate" and idx + 1 < len(argv):
-            validate = argv[idx + 1]
-            idx += 1
-        elif arg.startswith("--validate="):
-            validate = arg.split("=", 1)[1]
-        elif arg in ("--diff", "-D"):
-            show_diff = True
-        elif arg in ("--check", "-C"):
-            check = True
-        elif not arg.startswith("-") and path is None:
-            path = arg
-        else:
-            sys.exit(f"aaah write: unexpected argument {arg!r}")
-        idx += 1
-    if not path:
-        sys.exit("aaah write: usage: aaah write <path> [--no-validate] [--diff] <<'EOF'")
-    if sys.stdin.isatty():
-        sys.exit("aaah write: provide file content on stdin")
-    data = sys.stdin.buffer.read()
-    target = Path(path)
-    old_bytes = target.read_bytes() if target.exists() else None
-    if old_bytes == data and not autofix:
-        print(f"write [{path}]: ok")
-        return 0
-    try:
-        final = validate_and_write(
-            target,
-            data,
-            validate=validate,
-            autofix=autofix,
-            raw_path=path,
-            apply=not check,
-        )
-    except FastEditError as exc:
-        print(str(exc), file=sys.stderr)
-        return 2
-    if not check:
-        record_undo([(target, old_bytes)])
-    print(f"write [{path}]: changed 1")
-    if show_diff:
-        d = format_diff(path, old_bytes or b"", final)
-        if d:
-            print(d)
-    return 0
-
-
-def _run_rm_cmd(argv: list[str]) -> int:
-    """Fast safe delete subcommand: aaah rm <path>... [--check]."""
-    check = False
-    paths: list[str] = []
-    for arg in argv:
-        if arg in ("--check", "-C"):
-            check = True
-        elif arg.startswith("-"):
-            sys.exit(f"aaah rm: unexpected flag {arg!r}")
-        else:
-            paths.append(arg)
-    if not paths:
-        sys.exit("aaah rm: usage: aaah rm <path>...")
-    try:
-        changed = safe_remove(paths, check=check)
-    except FastEditError as exc:
-        print(str(exc), file=sys.stderr)
-        return 2
-    print(f"rm: {'changed ' + str(changed) if changed else 'ok'}")
     return 0
 
 
@@ -339,6 +203,7 @@ _VERIFY_SKIP_ASSERT = frozenset({"assert", "ansible.builtin.assert"})
 _VERIFY_SKIP_CMD = frozenset(
     {"command", "ansible.builtin.command", "shell", "ansible.builtin.shell"}
 )
+_COPY_KEYS = ("copy", "ansible.builtin.copy")
 
 
 def _guard_task_for_verify(task: dict[object, object]) -> None:
@@ -378,12 +243,26 @@ def _skip_verify_tasks(ds: object) -> object:
     return ds
 
 
-def _mark_text_replace_unsafe(ds: object) -> object:
-    """Wrap old_text/new_text inside text_replace as AnsibleUnsafeText automatically."""
+def _auto_copy_validator(dest: str) -> str | None:
+    """Return a default validate command for copy tasks by destination suffix."""
+    if "{{" in dest or "{%" in dest:
+        return None
+    suffix = Path(dest).suffix.lower()
+    if suffix == ".py":
+        return "python3 -m py_compile %s"
+    if suffix == ".go" and shutil.which("gofmt"):
+        return "gofmt -e %s"
+    if suffix == ".json":
+        return "python3 -m json.tool %s"
+    return None
+
+
+def _prepare_tasks(ds: object, *, start_from: int = 0) -> object:
+    """Apply auto-unsafe on text_replace, auto-validate on copy, and optional --from slicing."""
     try:
         from ansible.utils.unsafe_proxy import wrap_var  # type: ignore[import-untyped]
     except ImportError:
-        return ds
+        wrap_var = None
 
     def walk(node: object) -> None:
         if isinstance(node, list):
@@ -393,15 +272,30 @@ def _mark_text_replace_unsafe(ds: object) -> object:
         if not isinstance(node, dict):
             return
         tr = node.get("text_replace")
-        if isinstance(tr, dict) and isinstance(tr.get("edits"), list):
+        if wrap_var is not None and isinstance(tr, dict) and isinstance(tr.get("edits"), list):
             for edit in tr["edits"]:
                 if isinstance(edit, dict):
                     for field in ("old_text", "new_text"):
                         if isinstance(edit.get(field), str):
                             edit[field] = wrap_var(edit[field])
+        for ckey in _COPY_KEYS:
+            cp = node.get(ckey)
+            if isinstance(cp, dict) and "dest" in cp and "content" in cp:
+                val = cp.get("validate")
+                if val is False or (isinstance(val, str) and val.lower() in ("false", "none")):
+                    cp.pop("validate", None)
+                elif val is None and isinstance(cp.get("dest"), str):
+                    auto = _auto_copy_validator(cp["dest"])
+                    if auto:
+                        cp["validate"] = auto
         for key in ("tasks", "pre_tasks", "post_tasks", "handlers", "block", "rescue", "always"):
             if key in node:
                 walk(node[key])
+
+    if start_from > 1 and isinstance(ds, list) and len(ds) == 1 and isinstance(ds[0], dict):
+        tasks = ds[0].get("tasks")
+        if isinstance(tasks, list):
+            ds[0]["tasks"] = tasks[start_from - 1 :]
 
     walk(ds)
     return ds
@@ -429,104 +323,126 @@ class _Path(pathlib.Path):
 
 def _split_aaah_flags(
     argv: list[str],
-) -> tuple[bool, bool, str | None, list[str], list[str]]:
-    """Extract aaah-only flags (--init [LANG], --verify, --cleanup DIR) from argv."""
-    init_mode = False
-    init_lang: str | None = None
-    verify = False
-    cleanups: list[str] = []
+) -> tuple[dict[str, Any], list[str]]:
+    """Extract aaah-only flags from argv and return (opts, ansible_args)."""
+    opts: dict[str, Any] = {
+        "init_mode": False,
+        "init_lang": None,
+        "verify": os.environ.get("AAAH_NO_VERIFY") != "1",
+        "retry": False,
+        "from_task": 0,
+        "from_failed": False,
+        "cleanups": [],
+    }
     rest: list[str] = []
     idx = 0
     while idx < len(argv):
         arg = argv[idx]
         if arg == "--init":
-            init_mode = True
+            opts["init_mode"] = True
             if idx + 1 < len(argv) and not argv[idx + 1].startswith("-"):
-                init_lang = argv[idx + 1]
+                opts["init_lang"] = argv[idx + 1]
                 idx += 2
             else:
                 idx += 1
         elif arg.startswith("--init="):
-            init_mode = True
-            init_lang = arg.split("=", 1)[1]
+            opts["init_mode"] = True
+            opts["init_lang"] = arg.split("=", 1)[1]
             idx += 1
         elif arg == "--verify":
-            verify = True
+            opts["verify"] = True
+            idx += 1
+        elif arg == "--no-verify":
+            opts["verify"] = False
+            idx += 1
+        elif arg == "--retry":
+            opts["retry"] = True
+            idx += 1
+        elif arg == "--from-failed":
+            opts["from_failed"] = True
+            idx += 1
+        elif arg == "--from" and idx + 1 < len(argv):
+            opts["from_task"] = _parse_positive_int(argv[idx + 1], "--from")
+            idx += 2
+        elif arg.startswith("--from="):
+            opts["from_task"] = _parse_positive_int(arg.split("=", 1)[1], "--from")
             idx += 1
         elif arg == "--cleanup" and idx + 1 < len(argv):
-            cleanups.append(argv[idx + 1])
+            opts["cleanups"].append(argv[idx + 1])
             idx += 2
         elif arg.startswith("--cleanup="):
-            cleanups.append(arg.split("=", 1)[1])
+            opts["cleanups"].append(arg.split("=", 1)[1])
             idx += 1
         else:
             rest.append(arg)
             idx += 1
-    return init_mode, verify, init_lang, cleanups, rest
+    return opts, rest
 
 
-def _try_fast_stdin(argv: list[str]) -> tuple[bool, int, str | None]:
-    """Try running a pure literal YAML stdin batch without importing Ansible.
-
-    Returns (handled, exit_code, cached_stdin_source).
-    """
-    init_mode, verify, _, cleanups, rest = _split_aaah_flags(argv)
-    if init_mode or verify:
-        return False, 0, None
-    allowed_fast_flags = {"--check", "-C", "--diff", "-D"}
-    if any(arg not in allowed_fast_flags for arg in rest):
-        return False, 0, None
-    if sys.stdin.isatty():
-        return False, 0, None
-    source = sys.stdin.read()
-    if not source.strip():
-        sys.exit("aaah: no tasks on stdin")
+def _parse_positive_int(raw: str, flag: str) -> int:
     try:
-        parsed = load_yaml_literal(source)
-    except Exception:  # noqa: BLE001
-        return False, 0, source
-    if not can_run_fast_yaml(parsed):
-        return False, 0, source
-    check = "--check" in rest or "-C" in rest
-    show_diff = "--diff" in rest or "-D" in rest or os.environ.get("AAAH_DIFF") == "1"
-    try:
-        rc = run_fast_yaml(parsed, check=check, show_diff=show_diff)
-    except FastEditError as exc:
-        print(str(exc), file=sys.stderr)
-        rc = 2
-    finally:
-        for path in cleanups:
-            shutil.rmtree(path, ignore_errors=True)
-    return True, rc, source
+        val = int(raw)
+    except ValueError:
+        sys.exit(f"aaah: {flag} requires a positive integer, got {raw!r}")
+    if val < 1:
+        sys.exit(f"aaah: {flag} must be >= 1, got {val}")
+    return val
 
 
-def _dispatch_subcommand(argv: list[str]) -> int | None:
-    """Handle pure-Python fast subcommands before importing Ansible."""
+def _state_paths() -> tuple[Path, Path]:
+    base = Path.cwd() / STATE_DIR_NAME
+    return base / "last.yml", base / "last.meta.json"
+
+
+def _save_failed_run(source: str, meta_tmp: Path, *, verify: bool, extra_args: list[str]) -> None:
+    last_yml, last_meta = _state_paths()
+    last_yml.parent.mkdir(parents=True, exist_ok=True)
+    last_yml.write_text(source, encoding="utf-8")
+    meta: dict[str, Any] = {"verify": verify, "args": extra_args}
+    if meta_tmp.is_file():
+        with contextlib.suppress(json.JSONDecodeError):
+            meta.update(json.loads(meta_tmp.read_text(encoding="utf-8")))
+    last_meta.write_text(json.dumps(meta), encoding="utf-8")
+    ft = int(meta.get("failed_task") or 0)
+    if ft > 0:
+        print(
+            f"> saved .aaah/last.yml (failed at t{ft}); fix it and run "
+            f"'aaah --retry' (or 'aaah --retry --from-failed')",
+            file=sys.stderr,
+        )
+    else:
+        print(
+            "> saved .aaah/last.yml; fix it and run 'aaah --retry'",
+            file=sys.stderr,
+        )
+
+
+def _clear_failed_run() -> None:
+    last_yml, last_meta = _state_paths()
+    last_yml.unlink(missing_ok=True)
+    last_meta.unlink(missing_ok=True)
+
+
+def _dispatch_early(argv: list[str]) -> int | None:
+    """Handle flags that do not need Ansible PlaybookCLI."""
     if not argv:
         return None
-    cmd = argv[0]
-    if cmd == "--version" and len(argv) == 1:
+    if argv == ["--version"]:
         print(f"aaah {__version__}")
         return 0
-    if cmd == "--roles" and len(argv) == 1:
+    if argv == ["--roles"]:
         return _list_roles()
-    if cmd == "edit":
-        return _run_edit_cmd(argv[1:])
-    if cmd == "write":
-        return _run_write_cmd(argv[1:])
-    if cmd == "rm":
-        return _run_rm_cmd(argv[1:])
-    if cmd == "undo":
+    if argv[0] == "undo":
         return _run_undo_cmd(argv[1:])
     return None
 
 
-def main(argv: list[str], *, pre_read_stdin: str | None = None) -> None:
+def main(argv: list[str]) -> None:
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
-    sub_rc = _dispatch_subcommand(argv)
-    if sub_rc is not None:
-        if sub_rc != 0:
-            raise SystemExit(sub_rc)
+    early_rc = _dispatch_early(argv)
+    if early_rc is not None:
+        if early_rc != 0:
+            raise SystemExit(early_rc)
         return
 
     bootstrap()
@@ -537,13 +453,15 @@ def main(argv: list[str], *, pre_read_stdin: str | None = None) -> None:
         _error_utils,
     )
 
-    def patch(source: str) -> None:
+    def patch(source: str, *, trigger: str = STDIN, start_from: int = 0) -> None:
         _STATE["source"] = source
         data = source.encode()
         orig_load: Any = Playbook.load
 
         def load(file_name: str, variable_manager: Any = None, loader: Any = None) -> Any:
-            if file_name == STDIN:
+            if file_name == trigger or (
+                trigger != STDIN and str(Path(file_name).resolve()) == trigger
+            ):
                 file_name = VIRTUAL
             return orig_load(file_name, variable_manager, loader)
 
@@ -560,7 +478,9 @@ def main(argv: list[str], *, pre_read_stdin: str | None = None) -> None:
             ds = orig_from_file(self, file_name, *args, **kwargs)
             if self.path_dwim(file_name) == VIRTUAL:
                 ds = as_playbook(ds)
-            ds = _mark_text_replace_unsafe(ds)
+                ds = _prepare_tasks(ds, start_from=start_from)
+            else:
+                ds = _prepare_tasks(ds)
             if os.environ.get("AP_FAIL_ON_CHANGE") == "1":
                 ds = _skip_verify_tasks(ds)
             return ds
@@ -573,12 +493,12 @@ def main(argv: list[str], *, pre_read_stdin: str | None = None) -> None:
         dl_cls.load_from_file = from_file
         err_mod.pathlib = types.SimpleNamespace(Path=_Path)
 
-    def _patch_verify_loader() -> None:
+    def _patch_file_loader(*, start_from: int = 0) -> None:
         orig_from_file: Any = DataLoader.load_from_file
 
         def from_file(self: Any, file_name: str, *args: Any, **kwargs: Any) -> Any:
             ds = orig_from_file(self, file_name, *args, **kwargs)
-            ds = _mark_text_replace_unsafe(ds)
+            ds = _prepare_tasks(ds, start_from=start_from)
             if os.environ.get("AP_FAIL_ON_CHANGE") == "1":
                 ds = _skip_verify_tasks(ds)
             return ds
@@ -616,73 +536,106 @@ def main(argv: list[str], *, pre_read_stdin: str | None = None) -> None:
             return False
         return bool(getattr(opts, "args", None))
 
-    init_mode, verify, init_lang, cleanups, args = _split_aaah_flags(list(argv))
+    opts, args = _split_aaah_flags(list(argv))
     init_tmp: Path | None = None
+    meta_tmp: Path | None = None
+    stdin_source: str | None = None
+    orig_args = list(args)
     try:
         if any(a in ("-h", "--help") for a in args):
             rc = _run_cli(args, fork=False)
             if rc != 0:
                 raise SystemExit(rc)
             return
+
+        start_from = int(opts["from_task"])
+        verify = bool(opts["verify"])
         use_stdin = False
-        if init_mode:
-            lang = _detect_lang(init_lang)
+
+        if opts["retry"]:
+            last_yml, last_meta = _state_paths()
+            if not last_yml.is_file():
+                sys.exit("aaah --retry: no saved failed batch (.aaah/last.yml)")
+            saved_meta: dict[str, Any] = {}
+            if last_meta.is_file():
+                saved_meta = json.loads(last_meta.read_text(encoding="utf-8"))
+            if opts["from_failed"] and start_from == 0:
+                start_from = int(saved_meta.get("failed_task") or 0)
+            if not args and isinstance(saved_meta.get("args"), list):
+                args = [str(a) for a in saved_meta["args"]]
+            if "--verify" not in argv and "--no-verify" not in argv:
+                verify = bool(saved_meta.get("verify", verify))
+            stdin_source = last_yml.read_text(encoding="utf-8")
+            trigger = str(last_yml.resolve())
+            patch(stdin_source, trigger=trigger, start_from=start_from)
+            args.append(trigger)
+            use_stdin = True
+        elif opts["init_mode"]:
+            lang = _detect_lang(opts["init_lang"])
             with tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8", suffix=".yml", delete=False
             ) as tmp_f:
                 tmp_f.write(_build_init_tasks(lang))
                 init_tmp = Path(tmp_f.name)
+            _patch_file_loader()
             args.append(str(init_tmp))
         elif not _has_playbook_arg(args):
             use_stdin = True
-            if pre_read_stdin is not None:
-                source = pre_read_stdin
-            else:
-                if sys.stdin.isatty():
-                    sys.exit("aaah: give tasks on stdin, or a playbook file")
-                source = sys.stdin.read()
-            if not source.strip():
+            if sys.stdin.isatty():
+                sys.exit("aaah: give tasks on stdin, or a playbook file")
+            stdin_source = sys.stdin.read()
+            if not stdin_source.strip():
                 sys.exit("aaah: no tasks on stdin")
-            patch(source)
+            patch(stdin_source, start_from=start_from)
             args.append(STDIN)
+        else:
+            _patch_file_loader(start_from=start_from)
+
+        with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as mf:
+            meta_tmp = Path(mf.name)
+        meta_tmp.unlink(missing_ok=True)
+        os.environ["AAAH_META_FILE"] = str(meta_tmp)
+
         do_verify = verify and "--check" not in args and "-C" not in args
         rc = _run_cli(args, fork=do_verify)
         if rc != 0:
+            if use_stdin and stdin_source is not None:
+                _save_failed_run(stdin_source, meta_tmp, verify=verify, extra_args=orig_args)
             raise SystemExit(rc)
         if do_verify:
-            if not use_stdin:
-                _patch_verify_loader()
             os.environ["AP_FAIL_ON_CHANGE"] = "1"
             try:
                 rc2 = _run_cli(["--check", *args], fork=True)
             finally:
                 os.environ.pop("AP_FAIL_ON_CHANGE", None)
             if rc2 != 0:
+                if use_stdin and stdin_source is not None:
+                    _save_failed_run(stdin_source, meta_tmp, verify=verify, extra_args=orig_args)
                 raise SystemExit(rc2)
+        if opts["retry"]:
+            _clear_failed_run()
     finally:
+        os.environ.pop("AAAH_META_FILE", None)
+        if meta_tmp is not None:
+            meta_tmp.unlink(missing_ok=True)
         if init_tmp is not None:
             init_tmp.unlink(missing_ok=True)
-        for path in cleanups:
+        for path in opts["cleanups"]:
             shutil.rmtree(path, ignore_errors=True)
 
 
 def entry() -> None:
-    """Console script entry point: pure-Python fast path first, Ansible when needed."""
+    """Console script entry point with fast_exit when Ansible is loaded."""
     argv = sys.argv[1:]
-    sub_rc = _dispatch_subcommand(argv)
-    if sub_rc is not None:
-        if sub_rc != 0:
-            raise SystemExit(sub_rc)
-        return
-    handled, rc, cached = _try_fast_stdin(argv)
-    if handled:
-        if rc != 0:
-            raise SystemExit(rc)
+    early_rc = _dispatch_early(argv)
+    if early_rc is not None:
+        if early_rc != 0:
+            raise SystemExit(early_rc)
         return
     bootstrap()
     from aaah.ap_hack import fast_exit
 
-    fast_exit(lambda a: main(a, pre_read_stdin=cached), argv)
+    fast_exit(main, argv)
 
 
 if __name__ == "__main__":

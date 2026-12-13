@@ -109,7 +109,12 @@ def _indent_hint(text: bytes, old: bytes) -> str:
 def _apply_bytes(
     raw_path: str, text: bytes, old: bytes, new: bytes, label: str
 ) -> tuple[bytes, bool]:
-    done = new in text if new else old not in text
+    if old == new:
+        return text, False
+    if new:
+        done = (new in text) if (old in new) else (old not in text and new in text)
+    else:
+        done = old not in text
     if done:
         return text, False
     count = text.count(old)
