@@ -64,6 +64,23 @@ With Go support (`go` and `gofmt` must be on `PATH`):
 pip3 install 'aaah[golang]'
 ```
 
+## Go Tools
+
+The Go roles call three external tools. Install them once into a
+directory that is on `PATH` (for example `~/.local/bin`) and call the
+binaries directly:
+
+```bash
+GOBIN=$HOME/.local/bin go install golang.org/x/tools/gopls@latest
+GOBIN=$HOME/.local/bin go install golang.org/x/tools/cmd/goimports@latest
+GOBIN=$HOME/.local/bin go install rsc.io/rf@latest
+command -v gopls goimports rf
+```
+
+If a tool is missing, the roles fall back to `go run ...@version`. That
+fallback costs about one second per call. Install the binaries once per
+host to keep each edit fast.
+
 ## Quick Start
 
 ```bash

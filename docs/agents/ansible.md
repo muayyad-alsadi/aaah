@@ -18,13 +18,14 @@ bundled and project-local roles (`.agents/roles/`).
 - **Auto-validation:** `copy` and `text_replace` validate `.py`, `.go`,
   `.json`, and `.yml` before atomic write. Pass `validate: false` to opt out,
   or `validate: '<cmd> %s'` for a custom check.
-- **Failure recovery:** failed stdin batches save to `.aaah/last.yml`. Fix
-  the failed edit and run `aaah --retry` (or `aaah --retry --from-failed` /
-  `--from N`). `text_replace` commits per file by default (`atomic: true` for
+- **Failure recovery:** failed stdin batches save outside the repo, under
+  `$XDG_STATE_HOME/aaah/<cwd-hash>/`. Fix the failed edit and run
+  `aaah --retry` (or `aaah --retry --from-failed` / `--from N`).
+  `text_replace` commits per file by default (`atomic: true` for
   all-or-nothing) and prints indent-shift or closest-window diffs.
 - **Undo & imports:** `autofix: true` on `text_replace` runs `ruff` import
   cleanup before atomic swap. `aaah undo [--list]` reverts the last
-  `text_replace` batch from `.aaah/undo/`.
+  `text_replace` batch from the same state directory.
 - **Flags:** `--no-verify`, `--retry`, `--from-failed`, `--from N`,
   `--check`, `--diff`, `-e k=v`, `--cleanup "$d"`, `--roles`, `aaah undo`.
 

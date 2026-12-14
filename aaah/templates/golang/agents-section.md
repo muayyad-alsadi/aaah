@@ -1,21 +1,37 @@
-- Agents SHOULD author file creates, edits, refactors, and deletes through
+- Agents MUST author file creates, edits, refactors, and deletes through
   `aaah <<'YML'` (`pip3 install 'aaah[golang]'`) in one planned, idempotent
-  Ansible task list instead of ad-hoc inline scripts or single-file edit
-  tools. Log any failure departure in `docs/agents/failure-acks.md`.
+  Ansible task list. Agents MUST NOT use ad-hoc inline scripts, shell
+  redirection, or built-in edit tools for those changes.
+- Agents MUST put every file change of the chore in one task list. A task list
+  can create, edit, move, and delete files, so agents MUST NOT split the chore
+  into several batches.
+- Agents MUST inspect related files with one shell command, and MUST NOT issue
+  one read call per file.
+- Agents MUST NOT write text before the first tool call or between tool calls.
+  Agents MUST finish the work and its verification, then send one final
+  summary.
+- Agents MUST NOT run `aaah --help`, `aaah --roles`, or `aaah --version`; this
+  section is complete.
+- Agents SHOULD log any failure departure in `docs/agents/failure-acks.md`.
 - **How `aaah` differs from `ansible-playbook`:**
-  - Accepts a bare YAML task list on stdin (no `hosts:`/`tasks:` wrapper).
-  - Verifies idempotency automatically with a `--check` pass (`--no-verify`
-    to opt out) and auto-validates `.go`/`.py`/`.json`/`.yml` before write on
-    `copy` and `text_replace` (`validate: false` to opt out).
-  - Saves failed batches to `.aaah/last.yml` (`aaah --retry [--from-failed]`);
-    `aaah undo` reverts the last `text_replace` batch.
-- **Custom action & roles** (`aaah --roles`, [docs/agents/ansible.md](docs/agents/ansible.md)):
-  - `text_replace`: literal byte-for-byte edits (`edits: [{path, old_text,
-    new_text}]`, auto-unsafe, `autofix: true` for imports, `atomic: true`, or
-    `old`/`new` files + `--cleanup "$d"`).
-  - `go_move`, `go_refactor` (`rename`, `extract`, `extract_method`,
-    `inline`, `imports`, `modernize`, `fix_all`, ...), and `go_restructure`
-    (`pattern`/`goal` or `script`).
-- **YAML/Jinja2 traps:** `!unsafe |2` strips 2 spaces past its key
-  (`key_col + 2 + code_indent`); Go `{ }` is safe in `!unsafe`, while literal
-  `{{ .Host }}` needs `!unsafe` or `{% raw %}`.
+  - Accepts bare YAML (`- ...`) or JSONL (`{...}` per line) on stdin. Agents
+    SHOULD use JSONL when a task embeds indented code; YAML block indent is
+    the top failure.
+  - Runs `text_replace`, `copy`, `file`, `go_move`, `go_refactor`, and
+    `go_restructure` directly as tasks in-process (`include_role` also works).
+    Agents SHOULD prefer `text_replace` over `blockinfile` when comment
+    markers are unwanted.
+  - Role vars: `go_move` (`go_src`, `go_dest`, `go_func`), `go_refactor`
+    (`op`, `path`, `symbol`?, `to`?, `lines`?, `expr`?, `root`?),
+    `go_restructure` (`pattern`+`goal`, or `script`; `paths`?, `root`?),
+    `text_replace` (`edits`, `autofix`?). Agents MUST call
+    `- include_role: {name: go_move}` with `vars:`.
+  - Verifies idempotency automatically with `--check` (`--no-verify` to opt
+    out). `copy` creates parent dirs and keeps literal `{{ }}`/`${{ }}`
+    when no Ansible vars apply; both `copy` and `text_replace` validate
+    `.go`/`.py`/`.json`/`.yml`/`.xml`/`.svg`/`.ini` before write
+    (`validate: false` to opt out).
+  - `go_move` auto-creates missing `go_dest` with the source package and
+    updates imports cleanly.
+  - Stores retry and undo state outside the repo (`aaah --retry
+    [--from-failed]`, `aaah undo`) so `git status` stays clean.
