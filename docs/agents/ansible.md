@@ -6,48 +6,40 @@ bundled and project-local roles (`.agents/roles/`).
 
 ## `aaah`-Specific Behavior
 
-- **Bare task list on stdin:** pipe a bare YAML task list (`aaah <<'YML'`;
-  quote `YML` so bash does not expand `$` or backticks). Full playbooks
-  (`aaah site.yml`) also work.
+- **Bare YAML or JSONL on stdin:** pipe `- ...` YAML tasks (`aaah <<'YML'`) or
+  one JSON object per line (`aaah <<'JSONL'` / `--jsonl`). Full playbooks also work.
+- **Direct fast actions:** use `text_replace`, `copy`, `file`, `py_refactor`,
+  and `py_restructure` directly (`include_role` also works). Prefer
+  `text_replace` over `blockinfile` unless comment markers are wanted.
 - **Automatic idempotency check:** every run applies, then reruns `--check`
-  in the same warm process and exits 2 if any task still changes. Pass
-  `--no-verify` (or `AAAH_NO_VERIFY=1`) to opt out.
-- **Token-minimal output:** clean runs emit one explicit line
-  (`changed N, ok N, skipped 0, failed 0`). Failures, skips, warnings,
-  `debug`, `--check`, `--diff`, or `AAAH_VERBOSE=1` expand the full task log.
-- **Auto-validation:** `copy` and `text_replace` validate `.py`, `.go`,
-  `.json`, and `.yml` before atomic write. Pass `validate: false` to opt out,
-  or `validate: '<cmd> %s'` for a custom check.
-- **Failure recovery:** failed stdin batches save outside the repo, under
-  `$XDG_STATE_HOME/aaah/<cwd-hash>/`. Fix the failed edit and run
-  `aaah --retry` (or `aaah --retry --from-failed` / `--from N`).
-  `text_replace` commits per file by default (`atomic: true` for
-  all-or-nothing) and prints indent-shift or closest-window diffs.
-- **Undo & imports:** `autofix: true` on `text_replace` runs `ruff` import
-  cleanup before atomic swap. `aaah undo [--list]` reverts the last
-  `text_replace` batch from the same state directory.
-- **Flags:** `--no-verify`, `--retry`, `--from-failed`, `--from N`,
-  `--check`, `--diff`, `-e k=v`, `--cleanup "$d"`, `--roles`, `aaah undo`.
+  and exits 2 if any task still changes (`--no-verify` or `AAAH_NO_VERIFY=1` to opt out).
+- **Token-minimal output:** clean runs print one line (`changed N, ok N, skipped 0, failed 0`).
+- **Auto-validation & auto-mkdir:** `copy` creates missing parent directories and
+  keeps literal `{{ }}` / `${{ }}` untouched unless Ansible vars are in scope.
+  Both `copy` and `text_replace` validate `.py`, `.go`, `.json`, `.yml`,
+  `.xml`, `.svg`, and `.ini` before atomic write (`validate: false` to opt out).
+- **External state & recovery:** failed stdin batches and `text_replace`/`copy`
+  undo snapshots stay outside the repo (`aaah --retry [--from-failed]`, `aaah undo [--list]`).
 
 ## Bundled Roles
 
 - `text_replace`: literal byte-for-byte edits; fails on 0 or 2+ matches.
   Vars: `edits`, `validate`?, `autofix`?, `atomic`?.
-- `py_refactor`: project-wide Python AST refactor with `rope`.
+- `py_refactor`: project-wide Python AST refactor with `rope` (`op: move`
+  auto-creates missing target files/folders).
   Vars: `op`, `path`, `symbol`?, `to`?, `lines`?, `params`?, `docs`?, `root`?.
 - `py_restructure`: project-wide Python pattern rewrite with `rope`.
   Vars: `pattern`, `goal`, `paths`?, `args`?, `imports`?, `root`?.
 
 ## Recipes
 
-### 1. Literal edits (`text_replace`)
-
-`old_text` and `new_text` are auto-unsafe (literal without `!unsafe`).
-`new_text: ""` deletes. For deeply indented blocks, pass `old`/`new` files
-with `--cleanup "$d"`.
+### 1. Literal edits & file creation (`text_replace`, `copy`, `file`)
 
 ```bash
 aaah <<'YML'
+- copy:
+    dest: docs/page.html
+    content: "<title>{{ title }}</title>\n"
 - text_replace:
     autofix: true
     edits:
@@ -59,6 +51,9 @@ aaah <<'YML'
       - path: README.md
         old_text: "## Draft\n"
         new_text: ""
+- file:
+    path: old/notes.txt
+    state: absent
 YML
 ```
 
@@ -69,46 +64,18 @@ Symbols accept `func`, `Class`, `Class.method`, `func:var`, or
 
 ```bash
 aaah <<'YML'
-- include_role: {name: py_refactor}
-  vars: {op: rename, path: pkg/cli.py, symbol: 'run_build:out', to: out_path, docs: true}
-- include_role: {name: py_refactor}
-  vars: {op: move, path: pkg/cli.py, symbol: find_jar, to: pkg/jars.py}
-- include_role: {name: py_refactor}
-  vars:
-    op: signature
-    path: pkg/cli.py
-    symbol: run_build
-    params: {add: [{name: verbose, default: 'False'}], remove: [unused]}
-- include_role: {name: py_refactor}
-  vars: {op: extract, path: pkg/cli.py, lines: '40-55', to: sign_pkg}
-- include_role: {name: py_refactor}
-  vars: {op: inline, path: pkg/cli.py, symbol: tiny_wrapper}
-- include_role: {name: py_refactor}
-  vars: {op: imports, path: pkg/cli.py, to: expand_stars}
-- include_role: {name: py_restructure}
-  vars: {pattern: 'legacy_add(${a}, ${b})', goal: '(${a} + ${b})', paths: [pkg/cli.py]}
+- py_refactor: {op: rename, path: pkg/cli.py, symbol: 'run_build:out', to: out_path, docs: true}
+- py_refactor: {op: move, path: pkg/cli.py, symbol: find_jar, to: pkg/jars.py}
+- py_refactor: {op: signature, path: pkg/cli.py, symbol: run_build, params: {add: [{name: verbose, default: 'False'}], remove: [unused]}}
+- py_refactor: {op: extract, path: pkg/cli.py, lines: '40-55', to: sign_pkg}
+- py_refactor: {op: inline, path: pkg/cli.py, symbol: tiny_wrapper}
+- py_refactor: {op: imports, path: pkg/cli.py, to: expand_stars}
+- py_restructure: {pattern: 'legacy_add(${a}, ${b})', goal: '(${a} + ${b})', paths: [pkg/cli.py]}
 YML
 ```
 
-### 3. YAML indentation & Jinja2 escaping
+### 3. Mixing Ansible variables with literal braces
 
-- `|2` strips 2 spaces past its key (`key_col + 2 + code_indent`).
-- Pure literal `{{ }}` in `copy`/`lineinfile`/`blockinfile`: wrap with
-  `!unsafe`. Mixing Ansible vars with literal `{{ }}`: use `{% raw %}...{% endraw %}`.
-- Literal `replace`: `{{ old | regex_escape }}` and doubled backslashes.
-
-```bash
-aaah -e "port=8080" <<'YML'
-- lineinfile:
-    path: config.tmpl
-    search_string: !unsafe 'host={{ .Host }}'
-    line: "host={% raw %}{{ .Host }}{% endraw %}:{{ port }}"
-- replace:
-    path: pkg/example.py
-    regexp: '{{ old | regex_escape }}'
-    replace: '{{ new.replace("\\", "\\\\") }}'
-  vars:
-    old: !unsafe 'fmt = "a\\nb"'
-    new: !unsafe 'fmt = "a\\r\\nb"'
-YML
-```
+When using `-e` or task `vars`, wrap literal `{{ }}` in `!unsafe` or
+`{% raw %}...{% endraw %}`. Literal `replace` needs `{{ old | regex_escape }}`
+and doubled backslashes.
