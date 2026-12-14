@@ -218,7 +218,21 @@ def _renamed_symbol_spec(symbol: str, new_name: str) -> str:
 def _rel_path(root: Path, raw_path: str) -> str:
     """Return raw_path relative to root in POSIX format."""
     p = Path(raw_path)
-    full = p.resolve() if p.is_absolute() else (root / p).resolve()
+    if p.is_absolute():
+        full = p.resolve()
+    else:
+        full = (root / p).resolve()
+        if not full.exists():
+            # Accept a path that is already relative to the working directory:
+            # root: src with path: src/app.py must resolve to src/app.py.
+            alt = p.resolve()
+            if alt.exists():
+                try:
+                    alt.relative_to(root)
+                except ValueError:
+                    pass
+                else:
+                    full = alt
     try:
         return full.relative_to(root).as_posix()
     except ValueError as exc:
@@ -480,6 +494,119 @@ def _do_introduce_factory(
     return IntroduceFactory(project, resource, offset).get_changes(factory_name)
 
 
+_IGNORED_RESOURCES = [
+    ".git",
+    ".hg",
+    ".svn",
+    "__pycache__",
+    ".venv",
+    "venv",
+    "node_modules",
+    "build",
+    "dist",
+    "*.egg-info",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".tox",
+]
+
+
+def _preflight_and_prepare(
+    op: str, root: Path, req: dict[str, Any], check_mode: bool
+) -> dict[str, Any] | None:
+    """Handle idempotency fast-paths and missing destination setup before opening rope."""
+    if op == "rename" and req.get("symbol"):
+        rel = _rel_path(root, _require_str(req, "path"))
+        symbol = str(req["symbol"])
+        new_name = _require_str(req, "to")
+        src_path = root / rel
+        if src_path.is_file():
+            source = src_path.read_text(encoding="utf-8")
+            leaf = symbol.split(":")[-1].split(".")[-1]
+            if leaf == new_name:
+                return {"changed": False, "diff": ""}
+            if (
+                _find_symbol_offset(source, symbol) is None
+                and _find_symbol_offset(source, _renamed_symbol_spec(symbol, new_name))
+                is not None
+            ):
+                return {"changed": False, "diff": ""}
+    elif op == "move":
+        src_rel = _rel_path(root, _require_str(req, "path"))
+        dest_rel = _rel_path(root, _require_str(req, "to"))
+        src_full = root / src_rel
+        dest_full = root / dest_rel
+        symbol = req.get("symbol")
+        if not symbol:
+            moved = dest_full / Path(src_rel).name
+            if not src_full.exists() and moved.exists():
+                return {"changed": False, "diff": ""}
+            if not src_full.exists():
+                raise RefactorError(f"source module not found: {src_rel}")
+            if not dest_full.exists():
+                if check_mode:
+                    return {"changed": True, "diff": f"move {src_rel} -> {dest_rel}"}
+                dest_full.mkdir(parents=True, exist_ok=True)
+        else:
+            if src_rel == dest_rel:
+                raise RefactorError(f"source and target are the same file: {src_rel}")
+            if not src_full.is_file():
+                raise RefactorError(f"source file not found: {src_rel}")
+            src_text = src_full.read_text(encoding="utf-8")
+            src_off = _find_symbol_offset(src_text, str(symbol))
+            dest_text = dest_full.read_text(encoding="utf-8") if dest_full.is_file() else ""
+            dest_off = _find_symbol_offset(dest_text, str(symbol)) if dest_text else None
+            if src_off is None:
+                if dest_off is not None:
+                    return {"changed": False, "diff": ""}
+                raise RefactorError(f"{symbol!r} is in neither {src_rel} nor {dest_rel}")
+            if dest_off is not None:
+                raise RefactorError(f"{symbol!r} already exists in {dest_rel}")
+            if not dest_full.exists():
+                if check_mode:
+                    return {"changed": True, "diff": f"move {symbol} -> {dest_rel}"}
+                dest_full.parent.mkdir(parents=True, exist_ok=True)
+                dest_full.write_text("", encoding="utf-8")
+    elif op == "extract":
+        rel = _rel_path(root, _require_str(req, "path"))
+        new_name = _require_str(req, "to")
+        src_path = root / rel
+        if src_path.is_file() and _find_symbol_offset(
+            src_path.read_text(encoding="utf-8"), new_name
+        ) is not None:
+            return {"changed": False, "diff": ""}
+    elif op == "inline":
+        rel = _rel_path(root, _require_str(req, "path"))
+        symbol = _require_str(req, "symbol")
+        src_path = root / rel
+        if src_path.is_file() and _find_symbol_offset(
+            src_path.read_text(encoding="utf-8"), symbol
+        ) is None:
+            return {"changed": False, "diff": ""}
+    elif op == "local_to_field":
+        rel = _rel_path(root, _require_str(req, "path"))
+        symbol = _require_str(req, "symbol")
+        src_path = root / rel
+        if "." in symbol and ":" in symbol and src_path.is_file():
+            source = src_path.read_text(encoding="utf-8")
+            if _find_symbol_offset(source, symbol) is None:
+                cls_name = symbol.split(".", 1)[0]
+                var_name = symbol.split(":", 1)[1]
+                if _find_symbol_offset(source, f"{cls_name}.{var_name}") is not None:
+                    return {"changed": False, "diff": ""}
+    elif op == "introduce_factory":
+        rel = _rel_path(root, _require_str(req, "path"))
+        symbol = _require_str(req, "symbol")
+        factory_name = _require_str(req, "to")
+        src_path = root / rel
+        if src_path.is_file() and _find_symbol_offset(
+            src_path.read_text(encoding="utf-8"), f"{symbol}.{factory_name}"
+        ) is not None:
+            return {"changed": False, "diff": ""}
+    return None
+
+
 def run(req: dict[str, Any]) -> dict[str, Any]:
     """Execute one refactoring request and return {'changed': bool, 'diff': str}."""
     op = _require_str(req, "op")
@@ -501,7 +628,13 @@ def run(req: dict[str, Any]) -> dict[str, Any]:
     if handler is None:
         raise RefactorError(f"unknown op: {op!r}")
 
-    project = Project(str(root), ropefolder=None)
+    early = _preflight_and_prepare(op, root, req, check_mode)
+    if early is not None:
+        return early
+
+    project = Project(
+        str(root), ropefolder=None, ignored_resources=_IGNORED_RESOURCES
+    )
     try:
         changes = handler(project, root, req)
         if changes is None or not changes.changes:

@@ -7,40 +7,25 @@
         content: |2
           def old_helper(a, b):
               return a + b
-    - copy:
-        dest: '{{ tmp.path }}/dst.py'
-        content: |2
-          """Destination."""
-    - copy:
-        dest: '{{ tmp.path }}/caller.py'
-        content: |2
-          from src import old_helper
 
 
           def run():
               return old_helper(1, 2)
-
-    - name: rename and move across files
+    - name: rename twice; second run changes nothing
       include_role: {name: py_refactor}
       vars:
         root: '{{ tmp.path }}'
-        op: '{{ item.op }}'
-        path: '{{ item.path }}'
-        symbol: '{{ item.symbol }}'
-        to: '{{ item.to }}'
-      loop:
-        - {op: rename, path: src.py, symbol: old_helper, to: add_nums}
-        - {op: move, path: src.py, symbol: add_nums, to: dst.py}
-        - {op: move, path: src.py, symbol: add_nums, to: dst.py}
-
-    - slurp: {src: '{{ tmp.path }}/caller.py'}
-      register: caller_after
+        op: rename
+        path: src.py
+        symbol: old_helper
+        to: add_nums
+      loop: [1, 2]
     - assert:
         that:
-          - "'dst.add_nums(1, 2)' in (caller_after.content | b64decode)"
+          - "'def add_nums(a, b):' in lookup('file', tmp.path ~ '/src.py')"
+          - "'return add_nums(1, 2)' in lookup('file', tmp.path ~ '/src.py')"
           - not _py_refactor_cmd.changed
-        fail_msg: "smoke test failed:\n{{ caller_after.content | b64decode }}"
-
+        fail_msg: "py_refactor smoke failed"
     - name: invalid op fails spec validation
       block:
         - include_role: {name: py_refactor}

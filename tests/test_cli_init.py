@@ -53,13 +53,30 @@ class TestInit(unittest.TestCase):
             cwd = Path(tmp)
             (cwd / "go.mod").write_text("module example.com/demo\n\ngo 1.24\n", encoding="utf-8")
             (cwd / "AGENTS.md").write_text("# AGENTS.md\n\nExisting rules.\n", encoding="utf-8")
-            proc = _run_aaah(["--init"], cwd)
+            proc = _run_aaah(["--init", "--no-verify"], cwd)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             agents = (cwd / "AGENTS.md").read_text(encoding="utf-8")
             ansible_md = (cwd / "docs" / "agents" / "ansible.md").read_text(encoding="utf-8")
             self.assertIn("Existing rules.", agents)
             self.assertIn("go_refactor", agents)
             self.assertIn("go_refactor", ansible_md)
+
+
+    def test_templates_list_bundled_roles_without_discovery(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        py = (root / "aaah/templates/python/agents-section.md").read_text(
+            encoding="utf-8"
+        )
+        go = (root / "aaah/templates/golang/agents-section.md").read_text(
+            encoding="utf-8"
+        )
+        for role in ("py_refactor", "py_restructure", "text_replace"):
+            self.assertIn(role, py)
+        for role in ("go_move", "go_refactor", "go_restructure", "text_replace"):
+            self.assertIn(role, go)
+        for text in (py, go):
+            self.assertIn("Agents MUST NOT run `aaah --help`", text)
+            self.assertIn("MUST NOT write text before the first tool call", text)
 
 
 if __name__ == "__main__":

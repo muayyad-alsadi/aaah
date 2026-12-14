@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import base64
+import configparser
 import difflib
+import hashlib
 import json
 import os
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +22,6 @@ import yaml
 
 MAX_UNDO_OPS = 20
 MAX_DIFF_LINES = 40
-UNDO_DIR_NAME = ".aaah/undo"
 
 
 class _YamlCheckLoader(yaml.SafeLoader):
@@ -40,8 +43,77 @@ class FastEditError(RuntimeError):
     """Raised when an edit cannot be loaded, matched, validated, or applied."""
 
 
+def state_dir(cwd: Path | None = None) -> Path:
+    """Return external per-repo state dir (AAAH_STATE_DIR or XDG_STATE_HOME)."""
+    override = os.environ.get("AAAH_STATE_DIR", "").strip()
+    if override:
+        return Path(override)
+    target = (cwd or Path.cwd()).resolve()
+    key = hashlib.sha256(str(target).encode("utf-8")).hexdigest()[:16]
+    xdg = os.environ.get("XDG_STATE_HOME", "").strip()
+    root = Path(xdg) if xdg else (Path.home() / ".local" / "state")
+    return root / "aaah" / key
+
+
+def ensure_go_binary(src_go: Path, name: str) -> Path:
+    """Compile and cache a bundled Go helper binary under XDG_CACHE_HOME."""
+    try:
+        src_bytes = src_go.read_bytes()
+    except OSError as exc:
+        raise FastEditError(f"cannot read {src_go}: {exc}") from exc
+    digest = hashlib.sha256(
+        src_bytes + b"\0" + sys.platform.encode("utf-8")
+    ).hexdigest()[:12]
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    cache_root = (Path(xdg) if xdg else (Path.home() / ".cache")) / "aaah" / "bin"
+    ext = ".exe" if sys.platform == "win32" else ""
+    target = cache_root / f"{name}-{digest}{ext}"
+    if target.is_file() and os.access(target, os.X_OK):
+        return target
+    cache_root.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=cache_root, prefix=f".{name}-", suffix=ext)
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    built = False
+    try:
+        proc = subprocess.run(
+            ["go", "build", "-o", str(tmp_path), str(src_go)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout).strip()
+            raise FastEditError(f"failed to build {name}: {detail}")
+        tmp_path.chmod(0o755)
+        tmp_path.replace(target)
+        built = True
+    finally:
+        if not built:
+            tmp_path.unlink(missing_ok=True)
+    return target
+
+
+def run_go_binary(
+    src_go: Path,
+    name: str,
+    args: list[str],
+    *,
+    cwd: Path | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run a cached Go helper binary with the given arguments."""
+    exe = ensure_go_binary(src_go, name)
+    return subprocess.run(
+        [str(exe), *args],
+        cwd=str(cwd) if cwd is not None else None,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
 def _validate_in_process(data: bytes, raw_path: str, suffix: str) -> bool:
-    """Run zero-cost in-process validators for Python, JSON, and YAML.
+    """Run zero-cost in-process validators for Python, JSON, YAML, XML, SVG, and INI.
 
     Returns True when handled in-process.
     """
@@ -62,6 +134,19 @@ def _validate_in_process(data: bytes, raw_path: str, suffix: str) -> bool:
             yaml.compose(data.decode("utf-8"))
         except (yaml.YAMLError, UnicodeDecodeError) as exc:
             raise FastEditError(f"{raw_path}: invalid YAML: {exc}") from exc
+        return True
+    if suffix in (".xml", ".svg"):
+        try:
+            ET.fromstring(data)  # noqa: S314
+        except ET.ParseError as exc:
+            raise FastEditError(f"{raw_path}: invalid XML: {exc}") from exc
+        return True
+    if suffix in (".ini", ".cfg"):
+        try:
+            cp = configparser.ConfigParser(interpolation=None)
+            cp.read_string(data.decode("utf-8"))
+        except (configparser.Error, UnicodeDecodeError) as exc:
+            raise FastEditError(f"{raw_path}: invalid INI: {exc}") from exc
         return True
     return False
 
@@ -92,6 +177,8 @@ def _run_autofix(tmp_path: Path, suffix: str) -> bytes:
     if suffix == ".go":
         if shutil.which("goimports"):
             cmd = ["goimports", "-w", str(tmp_path)]
+        elif shutil.which("gopls"):
+            cmd = ["gopls", "imports", "-w", str(tmp_path)]
         elif shutil.which("gofmt"):
             cmd = ["gofmt", "-w", str(tmp_path)]
     elif suffix == ".py" and shutil.which("ruff"):
@@ -131,7 +218,8 @@ def validate_and_write(
     Returns the final bytes (which may differ from data when autofix=True).
     """
     target = path.resolve()
-    target.parent.mkdir(parents=True, exist_ok=True)
+    if apply:
+        target.parent.mkdir(parents=True, exist_ok=True)
     label = raw_path or str(path)
     suffix = target.suffix.lower()
 
@@ -140,7 +228,8 @@ def validate_and_write(
             _atomic_replace(target, data)
         return data
 
-    fd, tmp_name = tempfile.mkstemp(dir=target.parent, suffix=target.suffix)
+    tmp_dir = target.parent if target.parent.is_dir() else None
+    fd, tmp_name = tempfile.mkstemp(dir=tmp_dir, suffix=target.suffix)
     tmp_path = Path(tmp_name)
     replaced = False
     try:
@@ -165,6 +254,88 @@ def validate_and_write(
     finally:
         if not replaced and tmp_path.exists():
             tmp_path.unlink()
+
+
+def _stripped_hit(
+    text_str: str, lines: list[str]
+) -> tuple[int, list[str]] | None:
+    """Return the unique window matching lines after stripping indentation."""
+    file_lines = text_str.splitlines(keepends=True)
+    count = len(lines)
+    if not count or count > len(file_lines):
+        return None
+    core = [line.lstrip(" \t") for line in lines]
+    hit = -1
+    for idx in range(len(file_lines) - count + 1):
+        if [line.lstrip(" \t") for line in file_lines[idx : idx + count]] == core:
+            if hit >= 0:
+                return None
+            hit = idx
+    if hit < 0:
+        return None
+    return hit, file_lines[hit : hit + count]
+
+
+def _repair_indent(
+    text_str: str, old_str: str, new_str: str
+) -> tuple[str, str] | None:
+    """Return (actual_old, shifted_new) when only leading indent differs.
+
+    The repair is strict: every non-blank old line must match a unique
+    window after stripping leading whitespace, and the indent shift must be
+    the same on every line. Then new_str gets the same shift.
+    """
+    old_lines = old_str.splitlines(keepends=True)
+    if not old_lines:
+        return None
+    found = _stripped_hit(text_str, old_lines)
+    if found is None:
+        return None
+    _, actual_lines = found
+    add: str | None = None
+    drop: str | None = None
+    for old_line, actual in zip(old_lines, actual_lines, strict=False):
+        if not old_line.strip():
+            continue
+        old_indent = old_line[: len(old_line) - len(old_line.lstrip(" \t"))]
+        new_indent = actual[: len(actual) - len(actual.lstrip(" \t"))]
+        if new_indent.startswith(old_indent):
+            line_add, line_drop = new_indent[len(old_indent) :], ""
+        elif old_indent.startswith(new_indent):
+            line_add, line_drop = "", old_indent[len(new_indent) :]
+        else:
+            return None
+        if add is None:
+            add, drop = line_add, line_drop
+        elif (add, drop) != (line_add, line_drop):
+            return None
+    if not add and not drop:
+        return None
+    old_base = min(
+        old_line[: len(old_line) - len(old_line.lstrip(" \t"))]
+        for old_line in old_lines
+        if old_line.strip()
+    )
+    if drop:
+        shifted_lines: list[str] = []
+        for line in new_str.splitlines(keepends=True):
+            if not line.strip():
+                shifted_lines.append(line)
+            elif line.startswith(old_base) and line.startswith(drop):
+                shifted_lines.append(line[len(drop) :])
+            else:
+                return None
+        shifted = "".join(shifted_lines)
+    else:
+        prefix = add or ""
+        shifted = "".join(
+            line if not line.strip() else prefix + line
+            for line in new_str.splitlines(keepends=True)
+        )
+    actual_text = "".join(actual_lines)
+    if text_str.count(actual_text) != 1:
+        return None
+    return actual_text, shifted
 
 
 def _indent_hint(text_str: str, old_str: str) -> str:
@@ -243,11 +414,11 @@ def format_diff(raw_path: str, old: bytes, new: bytes, *, max_lines: int = MAX_D
 
 
 def _undo_dir(cwd: Path | None = None) -> Path:
-    return (cwd or Path.cwd()) / UNDO_DIR_NAME
+    return state_dir(cwd) / "undo"
 
 
 def record_undo(snapshots: list[tuple[Path, bytes | None]], *, cwd: Path | None = None) -> None:
-    """Save pre-edit snapshots to .aaah/undo/ (bounded to MAX_UNDO_OPS)."""
+    """Save pre-edit snapshots to external undo storage (bounded to MAX_UNDO_OPS)."""
     if not snapshots or os.environ.get("AAAH_NO_UNDO") == "1":
         return
     udir = _undo_dir(cwd)
@@ -302,10 +473,15 @@ def apply_undo(*, cwd: Path | None = None) -> list[str]:
     return restored
 
 
-def _load_edit_bytes(edit: dict[str, Any]) -> tuple[str, bytes, bytes, str, str | bool | None]:
-    raw_path = edit.get("path")
+def _load_edit_bytes(
+    edit: dict[str, Any], default_path: str | None = None
+) -> tuple[str, bytes, bytes, str, str | bool | None]:
+    raw_path = edit.get("path") or default_path
     if not isinstance(raw_path, str) or not raw_path:
-        raise FastEditError("text_replace: each edit requires a non-empty 'path'")
+        raise FastEditError(
+            "text_replace: each edit requires a non-empty 'path' "
+            "(or set a task-level path)"
+        )
     if edit.get("old") is not None and edit.get("new") is not None:
         old = Path(edit["old"]).read_bytes()
         new = Path(edit["new"]).read_bytes()
@@ -328,31 +504,78 @@ def _load_edit_bytes(edit: dict[str, Any]) -> tuple[str, bytes, bytes, str, str 
     return raw_path, old, new, label, validate
 
 
+def _unescape_pair(old: bytes, new: bytes) -> tuple[bytes, bytes] | None:
+    """Return (old, new) with double-escaped JSON newlines/tabs decoded."""
+
+    def unescape(raw: bytes) -> bytes:
+        return (
+            raw.replace(b"\\r\\n", b"\r\n")
+            .replace(b"\\n", b"\n")
+            .replace(b"\\t", b"\t")
+        )
+
+    old2, new2 = unescape(old), unescape(new)
+    if old2 == old and new2 == new:
+        return None
+    return old2, new2
+
+
 def _apply_one(raw_path: str, text: bytes, old: bytes, new: bytes, label: str) -> tuple[bytes, bool]:
     if old == new:
         return text, False
-    if new:
-        done = (new in text) if (old in new) else (old not in text and new in text)
+    cand_old, cand_new = old, new
+    if old not in text:
+        pair = _unescape_pair(old, new)
+        if pair is not None and pair[0] in text:
+            cand_old, cand_new = pair
+    if cand_new:
+        done = (
+            (cand_new in text)
+            if (cand_old in cand_new)
+            else (cand_old not in text and cand_new in text)
+        )
     else:
-        done = old not in text
+        done = cand_old not in text
+    if not done and old not in text:
+        pair = _unescape_pair(old, new)
+        if pair is not None:
+            o2, n2 = pair
+            done = (n2 in text) if (o2 in n2) else (o2 not in text and n2 in text)
+    if not done and cand_old not in text:
+        # An indent-repaired edit is done when its shifted form is in the
+        # file. Compare with indentation stripped, exactly like repair.
+        try:
+            text_str = text.decode("utf-8")
+            new_str = cand_new.decode("utf-8")
+        except UnicodeDecodeError:
+            pass
+        else:
+            done = _stripped_hit(text_str, new_str.splitlines(keepends=True)) is not None
     if done:
         return text, False
-    count = text.count(old)
+    count = text.count(cand_old)
     if count != 1:
         hint = ""
         if count == 0:
             try:
                 text_str = text.decode("utf-8")
-                old_str = old.decode("utf-8")
+                old_str = cand_old.decode("utf-8")
+                new_str = cand_new.decode("utf-8")
             except UnicodeDecodeError:
                 pass
             else:
-                hint = _indent_hint(text_str, old_str) or _closest_window_hint(text_str, old_str)
+                repair = _repair_indent(text_str, old_str, new_str)
+                if repair is not None:
+                    actual, shifted = repair
+                    return text_str.replace(actual, shifted).encode("utf-8"), True
+                hint = _indent_hint(text_str, old_str) or _closest_window_hint(
+                    text_str, old_str
+                )
         raise FastEditError(
             f"{raw_path}: the old text ({label}) is there {count} times; "
             f"it must be there once{hint}"
         )
-    return text.replace(old, new), True
+    return text.replace(cand_old, cand_new), True
 
 
 def run_text_replace_batch(
@@ -363,6 +586,7 @@ def run_text_replace_batch(
     autofix: bool = False,
     atomic: bool = False,
     show_diff: bool = False,
+    default_path: str | None = None,
 ) -> dict[str, Any]:
     """Run a batch of literal edits with per-file atomic commits by default.
 
@@ -376,7 +600,7 @@ def run_text_replace_batch(
     order: list[Path] = []
     by_file: dict[Path, list[tuple[int, str, bytes, bytes, str, str | bool | None]]] = {}
     for idx, edit in enumerate(edits, start=1):
-        raw_path, old, new, label, edit_val = _load_edit_bytes(edit)
+        raw_path, old, new, label, edit_val = _load_edit_bytes(edit, default_path)
         resolved = Path(raw_path).resolve()
         if resolved not in by_file:
             order.append(resolved)
@@ -465,3 +689,36 @@ def run_text_replace_batch(
         "files": committed_files,
         "diffs": diffs,
     }
+
+
+_ROLE_MODS: dict[str, Any] = {}
+
+
+def run_role_helper(
+    rel_script: str,
+    req: dict[str, Any],
+    *,
+    show_diff: bool = False,
+) -> dict[str, Any]:
+    """Load and run an aaah role helper script once in-process."""
+    import importlib.util
+
+    mod = _ROLE_MODS.get(rel_script)
+    if mod is None:
+        script_path = Path(__file__).resolve().parent / "roles" / rel_script
+        spec = importlib.util.spec_from_file_location(
+            f"aaah_role_{script_path.stem}", script_path
+        )
+        if spec is None or spec.loader is None:
+            return {"failed": True, "msg": f"cannot load {script_path}"}
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _ROLE_MODS[rel_script] = mod
+    try:
+        res = mod.run(req)
+    except Exception as exc:  # noqa: BLE001
+        return {"failed": True, "msg": str(exc)}
+    out: dict[str, Any] = {"changed": bool(res.get("changed", False))}
+    if show_diff and res.get("diff"):
+        out["diff_text"] = str(res["diff"])
+    return out

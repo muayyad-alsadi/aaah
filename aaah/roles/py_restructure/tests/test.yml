@@ -1,4 +1,4 @@
-# run from the repo root: .agents/ap.py < .agents/roles/py_restructure/tests/test.yml
+# Ansible smoke test for py_restructure (full coverage is in test_rope_roles.py)
 - tempfile: {state: directory, suffix: py_restructure}
   register: tmp
 - block:
@@ -11,44 +11,18 @@
 
           def run():
               return legacy_add(2, 3)
-    - copy:
-        dest: '{{ tmp.path }}/other.py'
-        content: |2
-          from app import legacy_add
-
-
-          def more():
-              return legacy_add(10, 20)
-    - copy:
-        dest: '{{ tmp.path }}/__init__.py'
-        content: ""
-
-    - name: rewrite legacy_add(a, b) calls across the project
+    - name: rewrite twice; second run changes nothing
       include_role: {name: py_restructure}
       vars:
         root: '{{ tmp.path }}'
         pattern: 'legacy_add(${a}, ${b})'
         goal: '(${a} + ${b})'
-    - slurp: {src: '{{ tmp.path }}/app.py'}
-      register: app1
-    - slurp: {src: '{{ tmp.path }}/other.py'}
-      register: other1
+      loop: [1, 2]
     - assert:
         that:
-          - "'return (2 + 3)' in (app1.content | b64decode)"
-          - "'return (10 + 20)' in (other1.content | b64decode)"
-        fail_msg: "restructure failed:\n{{ app1.content | b64decode }}\n---\n{{ other1.content | b64decode }}"
-
-    - name: second run changes nothing
-      include_role: {name: py_restructure}
-      vars:
-        root: '{{ tmp.path }}'
-        pattern: 'legacy_add(${a}, ${b})'
-        goal: '(${a} + ${b})'
-    - assert:
-        that: not _py_restructure_cmd.changed
-        fail_msg: second restructure should not report changed
-
+          - "'return (2 + 3)' in lookup('file', tmp.path ~ '/app.py')"
+          - not _py_restructure_cmd.changed
+        fail_msg: "py_restructure smoke failed"
     - name: missing goal fails spec validation
       block:
         - include_role: {name: py_restructure}

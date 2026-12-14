@@ -23,12 +23,10 @@
         goal: any
         paths: [a.go]
       loop: [1, 2]
-    - slurp: {src: '{{ tmp.path }}/a.go'}
-      register: a_after
     - assert:
         that:
-          - "'func box(v any) any' in (a_after.content | b64decode)"
+          - "'func box(v any) any' in lookup('file', tmp.path ~ '/a.go')"
           - not _go_restructure_cmd.changed
-        fail_msg: "go_restructure smoke failed:\n{{ a_after.content | b64decode }}"
+        fail_msg: "go_restructure smoke failed"
   always:
     - file: {path: '{{ tmp.path }}', state: absent}

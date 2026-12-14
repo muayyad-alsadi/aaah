@@ -2,4 +2,7 @@
 - name: replace text
   text_replace:
     edits: '{{ edits }}'
+    path: '{{ path | default(omit) }}'
     validate: '{{ validate | default(omit) }}'
+    autofix: '{{ autofix | default(omit) }}'
+    atomic: '{{ atomic | default(omit) }}'

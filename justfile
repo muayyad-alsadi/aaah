@@ -16,19 +16,49 @@ lint:
 roles:
     python3 -m aaah.cli --roles
 
-# run Python unit tests and Ansible role integration tests
+# run pure in-process fast unit tests (<1s)
+test-fast:
+    PYTHONPATH="${PWD}${PYTHONPATH:+:$PYTHONPATH}" python3 -m unittest tests/test_fast.py aaah/roles/py_refactor/tests/test_rope_roles.py aaah/roles/go_move/tests/test_go_move.py
+
+# run Python unit tests and Ansible role integration tests in parallel
 test:
     #!/usr/bin/env bash
     set -euo pipefail
+    export PYTHONPATH="${PWD}${PYTHONPATH:+:$PYTHONPATH}"
+    tmpdir=$(mktemp -d)
+    trap 'rm -rf "$tmpdir"' EXIT
+    labels=()
+    pids=()
+    logs=()
+    launch() {
+        local label="$1"
+        local log
+        log=$(mktemp "$tmpdir/job.XXXXXX")
+        shift
+        labels+=("$label")
+        logs+=("$log")
+        "$@" >"$log" 2>&1 &
+        pids+=("$!")
+    }
     for t in tests/test_*.py aaah/roles/*/tests/test_*.py; do
         [ -f "$t" ] || continue
-        echo "run  $t"
-        python3 "$t"
+        launch "$t" python3 "$t"
     done
     for t in aaah/roles/*/tests/test.yml; do
-        out=$(python3 -m aaah.cli --no-verify < "$t" 2>&1) || { printf '%s\n' "$out"; echo "FAIL $t" >&2; exit 1; }
-        echo "ok   $t"
+        [ -f "$t" ] || continue
+        launch "$t" bash -c 'python3 -m aaah.cli --no-verify < "$1"' _ "$t"
     done
+    rc=0
+    for i in "${!pids[@]}"; do
+        if wait "${pids[$i]}"; then
+            echo "ok   ${labels[$i]}"
+        else
+            echo "FAIL ${labels[$i]}" >&2
+            cat "${logs[$i]}" >&2
+            rc=1
+        fi
+    done
+    exit "$rc"
 
 # build sdist and wheel and check metadata with twine
 build:

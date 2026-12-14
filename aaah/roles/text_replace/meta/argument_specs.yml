@@ -16,6 +16,10 @@ argument_specs:
         type: bool
         required: false
         description: Run ruff/goimports import cleanup before atomic replace.
+      path:
+        type: str
+        required: false
+        description: Default file for edits that omit their own path.
       atomic:
         type: bool
         required: false
@@ -26,7 +30,7 @@ argument_specs:
         required: true
         description: One item for each edit, in order.
         options:
-          path: {type: str, required: true, description: The file to change.}
+          path: {type: str, required: false, description: The file to change (defaults to the task-level path).}
           old: {type: str, required: false, description: File holding the exact old bytes.}
           new: {type: str, required: false, description: File holding the exact new bytes.}
           old_text: {type: str, required: false, description: Inline exact old text (use !unsafe).}

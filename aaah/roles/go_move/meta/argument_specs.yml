@@ -3,9 +3,9 @@ argument_specs:
     short_description: Move one Go function or method to another Go file.
     description:
       - Finds the declaration and its doc comment with go/parser, appends
-        it to go_dest, then deletes it from go_src. A second run changes
-        nothing. Fails when go_func is in neither file.
-      - Imports do not move; just lint runs goimports, which fixes them.
+        it to go_dest (creating go_dest with the source package if absent),
+        copies needed imports, and deletes it from go_src while pruning unused
+        imports. A second run changes nothing.
     options:
       go_func:
         type: str
@@ -18,4 +18,4 @@ argument_specs:
       go_dest:
         type: str
         required: true
-        description: The Go file to append it to. It must exist.
+        description: The Go file to append it to. Created with source package if absent.

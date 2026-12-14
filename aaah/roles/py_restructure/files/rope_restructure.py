@@ -44,7 +44,26 @@ def run(req: dict[str, Any]) -> dict[str, Any]:
     root = Path(req.get("root") or Path.cwd()).resolve()
     check_mode = bool(req.get("check", False))
 
-    project = Project(str(root), ropefolder=None)
+    project = Project(
+        str(root),
+        ropefolder=None,
+        ignored_resources=[
+            ".git",
+            ".hg",
+            ".svn",
+            "__pycache__",
+            ".venv",
+            "venv",
+            "node_modules",
+            "build",
+            "dist",
+            "*.egg-info",
+            ".mypy_cache",
+            ".pytest_cache",
+            ".ruff_cache",
+            ".tox",
+        ],
+    )
     try:
         resources = None
         if paths:

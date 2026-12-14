@@ -51,7 +51,12 @@ def _run_cmd(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
 
 
 def _find_symbol_pos(root: Path, rel_path: str, symbol: str) -> str | None:
-    proc = _run_cmd(["go", "run", str(GO_POS), symbol, rel_path], root)
+    try:
+        from aaah.fast import run_go_binary
+
+        proc = run_go_binary(GO_POS, "go_pos", [symbol, rel_path], cwd=root)
+    except ImportError:
+        proc = _run_cmd(["go", "run", str(GO_POS), symbol, rel_path], root)
     if proc.returncode != 0:
         raise RefactorError(proc.stderr.strip() or f"go_pos failed on {rel_path}")
     out = proc.stdout.strip()
@@ -127,6 +132,12 @@ def _do_rename(root: Path, req: dict[str, Any], check: bool) -> dict[str, Any]:
     if leaf == str(to):
         return {"changed": False, "diff": ""}
 
+    if not check and not req.get("want_diff"):
+        apply_proc = _run_cmd([*gopls, "rename", "-w", f"{path}:{pos}", str(to)], root)
+        if apply_proc.returncode != 0:
+            raise RefactorError(apply_proc.stderr.strip() or apply_proc.stdout.strip())
+        return {"changed": True, "diff": ""}
+
     diff_proc = _run_cmd([*gopls, "rename", "-d", f"{path}:{pos}", str(to)], root)
     if diff_proc.returncode != 0:
         raise RefactorError(diff_proc.stderr.strip() or diff_proc.stdout.strip())
@@ -140,15 +151,24 @@ def _do_rename(root: Path, req: dict[str, Any], check: bool) -> dict[str, Any]:
 
 
 def _do_imports(root: Path, req: dict[str, Any], check: bool) -> dict[str, Any]:
-    gopls = _gopls_cmd()
     path = str(req["path"])
-    diff_proc = _run_cmd([*gopls, "imports", "-d", path], root)
+    goimports = shutil.which("goimports")
+    tool_base = [goimports] if goimports else [*_gopls_cmd(), "imports"]
+    if not check and not req.get("want_diff"):
+        target = root / path
+        before = target.read_bytes() if target.is_file() else b""
+        apply_proc = _run_cmd([*tool_base, "-w", path], root)
+        if apply_proc.returncode != 0:
+            raise RefactorError(apply_proc.stderr.strip() or apply_proc.stdout.strip())
+        after = target.read_bytes() if target.is_file() else b""
+        return {"changed": after != before, "diff": ""}
+    diff_proc = _run_cmd([*tool_base, "-d", path], root)
     if diff_proc.returncode != 0:
         raise RefactorError(diff_proc.stderr.strip() or diff_proc.stdout.strip())
     if not diff_proc.stdout.strip():
         return {"changed": False, "diff": ""}
     if not check:
-        apply_proc = _run_cmd([*gopls, "imports", "-w", path], root)
+        apply_proc = _run_cmd([*tool_base, "-w", path], root)
         if apply_proc.returncode != 0:
             raise RefactorError(apply_proc.stderr.strip() or apply_proc.stdout.strip())
     return {"changed": True, "diff": diff_proc.stdout}

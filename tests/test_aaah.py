@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -20,6 +21,7 @@ def _run(
     env["PYTHONPATH"] = str(ROOT) + (
         os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
     )
+    env.setdefault("AAAH_NO_DAEMON", "1")
     if env_extra:
         env.update(env_extra)
     return subprocess.run(
@@ -37,13 +39,13 @@ class TestAaahContract(unittest.TestCase):
     def test_happy_run_is_one_bpe_friendly_idempotency_line(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cwd = Path(tmp)
+            (cwd / "a.txt").write_text("hello\n", encoding="utf-8")
+            (cwd / "b.txt").write_text("world\n", encoding="utf-8")
             yml = (
-                "- copy:\n"
-                "    dest: a.txt\n"
-                "    content: \"hello\\n\"\n"
-                "- copy:\n"
-                "    dest: b.txt\n"
-                "    content: \"world\\n\"\n"
+                "- text_replace:\n"
+                "    edits: [{path: a.txt, old_text: 'hello', new_text: 'HELLO'}]\n"
+                "- text_replace:\n"
+                "    edits: [{path: b.txt, old_text: 'world', new_text: 'WORLD'}]\n"
             )
             # Default run applies AND verifies idempotency, emitting 1 clean BPE-friendly line.
             p1 = _run([], cwd, stdin=yml)
@@ -77,18 +79,21 @@ class TestAaahContract(unittest.TestCase):
     def test_non_happy_run_expands_full_task_log_on_skip_and_debug(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cwd = Path(tmp)
+            (cwd / "a.txt").write_text("old\n", encoding="utf-8")
             yml = (
-                "- copy: {dest: a.txt, content: \"ok\\n\"}\n"
+                "- text_replace: {edits: [{path: a.txt, old_text: 'old', new_text: 'ok'}]}\n"
+                "  register: tr\n"
                 "- debug: {msg: 'hello-debug'}\n"
-                "- copy: {dest: b.txt, content: \"never\\n\"}\n"
+                "- text_replace: {edits: [{path: a.txt, old_text: 'x', new_text: 'y'}]}\n"
                 "  when: false\n"
+                "- assert: {that: [tr.changed]}\n"
             )
             proc = _run([], cwd, stdin=yml)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            self.assertIn("t1 copy", proc.stdout)
+            self.assertIn("t1 text_replace", proc.stdout)
             self.assertIn("> hello-debug", proc.stdout)
-            self.assertIn("t3 copy: skipped 1", proc.stdout)
-            self.assertIn("changed 1, ok 1, skipped 1, failed 0", proc.stdout)
+            self.assertIn("t3 text_replace: skipped 1", proc.stdout)
+            self.assertIn("changed 1, ok 2, skipped 1, failed 0", proc.stdout)
 
     def test_copy_and_text_replace_auto_validate_and_auto_unsafe(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -130,9 +135,10 @@ class TestAaahContract(unittest.TestCase):
             self.assertIn("python syntax error", p_bad_edit.stdout)
             self.assertIn("addr={{ .Host }}", (cwd / "app.py").read_text(encoding="utf-8"))
 
-    def test_failed_playbook_saves_last_yml_and_retry_recovers(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+    def test_failed_playbook_saves_external_last_yml_and_retry_recovers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as sdir:
             cwd = Path(tmp)
+            state_env = {"AAAH_STATE_DIR": sdir}
             (cwd / "a.txt").write_text("alpha\n", encoding="utf-8")
             (cwd / "b.txt").write_text("one\ntwo\n", encoding="utf-8")
             failing = (
@@ -147,32 +153,159 @@ class TestAaahContract(unittest.TestCase):
                 "        old_text: 'one_typo'\n"
                 "        new_text: 'ONE'\n"
             )
-            p1 = _run(["--verify"], cwd, stdin=failing)
+            p1 = _run(["--verify"], cwd, stdin=failing, env_extra=state_env)
             self.assertNotEqual(p1.returncode, 0)
-            # Task 1 applied; task 2 failed with closest-window diff and saved .aaah/last.yml.
             self.assertEqual((cwd / "a.txt").read_text(encoding="utf-8"), "ALPHA\n")
             self.assertIn("closest match near line", p1.stdout)
-            self.assertIn("saved .aaah/last.yml (failed at t2)", p1.stderr)
-            last_yml = cwd / ".aaah" / "last.yml"
+            last_yml = Path(sdir) / "last.yml"
+            self.assertIn(f"saved {last_yml} (failed at t2)", p1.stderr)
             self.assertTrue(last_yml.is_file())
+            self.assertFalse((cwd / ".aaah").exists())
 
-            # Fix only the 1 typo in .aaah/last.yml and run `aaah --retry --from-failed`.
             fix = (
                 "- text_replace:\n"
                 "    edits:\n"
-                "      - path: .aaah/last.yml\n"
+                f"      - path: {last_yml}\n"
                 "        old_text: 'one_typo'\n"
                 "        new_text: 'one'\n"
             )
-            p_fix = _run([], cwd, stdin=fix)
+            p_fix = _run([], cwd, stdin=fix, env_extra=state_env)
             self.assertEqual(p_fix.returncode, 0, p_fix.stdout + p_fix.stderr)
+            self.assertFalse(last_yml.exists())
 
-            p_retry = _run(["--retry", "--from-failed"], cwd)
+            p2 = _run(
+                ["--verify"],
+                cwd,
+                stdin=failing.replace("alpha", "ALPHA"),
+                env_extra=state_env,
+            )
+            self.assertNotEqual(p2.returncode, 0)
+            last_yml.write_text(
+                last_yml.read_text(encoding="utf-8").replace("one_typo", "one"),
+                encoding="utf-8",
+            )
+            p_retry = _run(["--retry", "--from-failed"], cwd, env_extra=state_env)
             self.assertEqual(p_retry.returncode, 0, p_retry.stdout + p_retry.stderr)
             self.assertEqual(p_retry.stdout.strip(), "changed 1, ok 0, skipped 0, failed 0")
             self.assertEqual((cwd / "b.txt").read_text(encoding="utf-8"), "ONE\ntwo\n")
-            # Saved retry state is cleaned up automatically after success.
             self.assertFalse(last_yml.exists())
+            self.assertFalse((cwd / ".aaah").exists())
+
+    def test_jsonl_copy_auto_unsafe_mkdir_and_validators(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            tasks = [
+                {
+                    "copy": {
+                        "dest": "docs/page.html",
+                        "content": "<title>{{ .Title }}</title>{{ if .Healthy }}<span>OK</span>{{ end }}\n",
+                    }
+                },
+                {
+                    "copy": {
+                        "dest": ".github/workflows/ci.yml",
+                        "content": "env:\n  WORK: ${{ github.workspace }}\n",
+                    }
+                },
+                {
+                    "copy": {
+                        "dest": "docs/cat.xml",
+                        "content": '<middlewares><middleware name="H">A &amp; B</middleware></middlewares>\n',
+                    }
+                },
+                {
+                    "copy": {
+                        "dest": "config/app.ini",
+                        "content": "[server]\nhost = 127.0.0.1\n",
+                    }
+                },
+                {"file": {"path": "tmp_dir/sub", "state": "directory"}},
+            ]
+            jsonl = "\n".join(json.dumps(t) for t in tasks) + "\n"
+            p_chk = _run(["--check"], cwd, stdin=jsonl)
+            self.assertEqual(p_chk.returncode, 0, p_chk.stdout + p_chk.stderr)
+            self.assertFalse((cwd / "docs").exists())
+
+            p_ok = _run([], cwd, stdin=jsonl)
+            self.assertEqual(p_ok.returncode, 0, p_ok.stdout + p_ok.stderr)
+            self.assertEqual(p_ok.stdout.strip(), "changed 5, ok 0, skipped 0, failed 0")
+            self.assertIn("{{ .Title }}", (cwd / "docs" / "page.html").read_text(encoding="utf-8"))
+            self.assertIn(
+                "${{ github.workspace }}",
+                (cwd / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"),
+            )
+
+            p_vars = _run(
+                ["-e", "greeting=hello"],
+                cwd,
+                stdin=(
+                    "- copy:\n    dest: out/hi.txt\n    content: \"say {{ greeting }}\\n\"\n"
+                    "- copy:\n    dest: out/gh.yml\n    content: \"x: ${{ github.repository }}\\n\"\n"
+                ),
+            )
+            self.assertEqual(p_vars.returncode, 0, p_vars.stdout + p_vars.stderr)
+            self.assertEqual((cwd / "out" / "hi.txt").read_text(encoding="utf-8"), "say hello\n")
+            self.assertEqual(
+                (cwd / "out" / "gh.yml").read_text(encoding="utf-8"),
+                "x: ${{ github.repository }}\n",
+            )
+
+            p_bad_xml = _run(
+                [],
+                cwd,
+                stdin="- copy:\n    dest: docs/bad.xml\n    content: '<open>'\n",
+            )
+            self.assertNotEqual(p_bad_xml.returncode, 0)
+            self.assertFalse((cwd / "docs" / "bad.xml").exists())
+            p_bad_ini = _run(
+                [],
+                cwd,
+                stdin="- copy:\n    dest: config/bad.ini\n    content: '[unclosed'\n",
+            )
+            self.assertNotEqual(p_bad_ini.returncode, 0)
+            self.assertFalse((cwd / "config" / "bad.ini").exists())
+
+    def test_roles_inproc_modules_and_daemon(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            pr = _run(["--roles"], cwd)
+            self.assertEqual(pr.returncode, 0, pr.stdout + pr.stderr)
+            for role_name in (
+                "go_move",
+                "go_refactor",
+                "go_restructure",
+                "py_refactor",
+                "py_restructure",
+                "text_replace",
+            ):
+                self.assertIn(f"`{role_name}`", pr.stdout)
+
+            (cwd / "notes.txt").write_text("alpha\nbeta\n", encoding="utf-8")
+            inproc = (
+                "- lineinfile: {path: notes.txt, line: gamma}\n"
+                "- replace: {path: notes.txt, regexp: beta, replace: BETA}\n"
+                "- blockinfile: {path: notes.txt, block: 'tail'}\n"
+            )
+            p_in = _run([], cwd, stdin=inproc)
+            self.assertEqual(p_in.returncode, 0, p_in.stdout + p_in.stderr)
+            self.assertEqual(p_in.stdout.strip(), "changed 3, ok 0, skipped 0, failed 0")
+
+            (cwd / "src.py").write_text("def helper():\n    return 42\n", encoding="utf-8")
+            p_py = _run(
+                [],
+                cwd,
+                stdin="- py_refactor: {op: move, path: src.py, symbol: helper, to: pkg/dst.py}\n",
+            )
+            self.assertEqual(p_py.returncode, 0, p_py.stdout + p_py.stderr)
+            self.assertEqual(p_py.stdout.strip(), "changed 1, ok 0, skipped 0, failed 0")
+            self.assertIn("def helper():", (cwd / "pkg" / "dst.py").read_text(encoding="utf-8"))
+
+            d_env = {"AAAH_NO_DAEMON": "0", "AAAH_DAEMON_IDLE": "5"}
+            d1 = _run([], cwd, stdin='- copy: {dest: d1.txt, content: "one\\n"}\n', env_extra=d_env)
+            d2 = _run([], cwd, stdin='- copy: {dest: d2.txt, content: "two\\n"}\n', env_extra=d_env)
+            self.assertEqual(d1.returncode, 0, d1.stdout + d1.stderr)
+            self.assertEqual(d2.returncode, 0, d2.stdout + d2.stderr)
+            self.assertEqual((cwd / "d2.txt").read_text(encoding="utf-8"), "two\n")
 
     def test_autofix_imports_diff_and_undo(self) -> None:
         if not shutil.which("ruff"):

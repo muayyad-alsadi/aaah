@@ -1,0 +1,464 @@
+"""Fast in-process unit tests for aaah.fast and verify task guarding."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from collections.abc import Generator
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from aaah.cli import (  # noqa: E402
+    _needs_literal_pattern,
+    _prepare_tasks,
+    _print_yaml_hint,
+    _skip_verify_tasks,
+)
+from aaah.fast import (  # noqa: E402
+    FastEditError,
+    apply_undo,
+    list_undo,
+    record_undo,
+    run_text_replace_batch,
+    state_dir,
+    validate_and_write,
+)
+
+
+@contextlib.contextmanager
+def _chdir(path: Path | str) -> Generator[None, None, None]:
+    prev = Path.cwd()
+    os.chdir(path)
+    try:
+        yield
+    finally:
+        os.chdir(prev)
+
+
+class TestFastEngine(unittest.TestCase):
+    def test_file_inline_crlf_jinja_delete_and_idempotency(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            go_src = "package p\n\nfunc f() {\n\treturn err\n}\n"
+            go_want = (
+                "package p\n\nfunc f() {\n"
+                '\treturn fmt.Errorf("{{ x }} {% raw %} {# c #} \\1 \\\\d %w", err)\n}\n'
+            )
+            (d / "a.go").write_bytes(go_src.encode("utf-8"))
+            (d / "1.old").write_bytes(b"\treturn err\n")
+            (d / "1.new").write_bytes(
+                b'\treturn fmt.Errorf("{{ x }} {% raw %} {# c #} \\1 \\\\d %w", err)\n'
+            )
+
+            (d / "b.md").write_bytes(b"# T\n## Usage\n## API\n")
+            (d / "2.old").write_bytes(b"## Usage\n")
+            (d / "2.new").write_bytes(b"## Usage\n\nRun it.\n")
+
+            (d / "c.txt").write_bytes(b"one\r\ntwo\r\ndrop\r\n")
+            (d / "3.old").write_bytes(b"two\r\n")
+            (d / "3.new").write_bytes(b"TWO\r\n")
+            (d / "4.old").write_bytes(b"drop\r\n")
+            (d / "4.new").write_bytes(b"")
+
+            (d / "inline.go").write_bytes(b"package p\n\nconst v = 1\n")
+
+            edits: list[dict[str, object]] = [
+                {"path": str(d / "a.go"), "old": str(d / "1.old"), "new": str(d / "1.new"), "validate": False},
+                {"path": str(d / "b.md"), "old": str(d / "2.old"), "new": str(d / "2.new")},
+                {"path": str(d / "c.txt"), "old": str(d / "3.old"), "new": str(d / "3.new")},
+                {"path": str(d / "c.txt"), "old": str(d / "4.old"), "new": str(d / "4.new")},
+                {"path": str(d / "inline.go"), "old_text": "const v = 1\n", "new_text": "const v = 2\n"},
+            ]
+
+            with _chdir(d):
+                res1 = run_text_replace_batch(edits, mode="apply")
+                res2 = run_text_replace_batch(edits, mode="apply")
+                del_edit = [{"path": str(d / "inline.go"), "old_text": "const v = 2\n", "new_text": ""}]
+                del_res1 = run_text_replace_batch(del_edit, mode="apply")
+                del_res2 = run_text_replace_batch(del_edit, mode="apply")
+            self.assertEqual(res1["changed"], 5)
+            self.assertEqual((d / "a.go").read_text(encoding="utf-8"), go_want)
+            self.assertEqual((d / "b.md").read_text(encoding="utf-8"), "# T\n## Usage\n\nRun it.\n## API\n")
+            self.assertEqual((d / "c.txt").read_bytes(), b"one\r\nTWO\r\n")
+            self.assertEqual((d / "inline.go").read_text(encoding="utf-8"), "package p\n\n")
+            self.assertEqual(res2["changed"], 0)
+            self.assertEqual(del_res1["changed"], 1)
+            self.assertEqual(del_res2["changed"], 0)
+
+    def test_shrinking_and_expanding_edits_are_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "note.txt"
+            p.write_text("alpha beta\n", encoding="utf-8")
+
+            with _chdir(tmp):
+                shrink = [{"path": str(p), "old_text": "alpha beta", "new_text": "alpha"}]
+                self.assertEqual(run_text_replace_batch(shrink, mode="apply")["changed"], 1)
+                self.assertEqual(p.read_text(encoding="utf-8"), "alpha\n")
+                self.assertEqual(run_text_replace_batch(shrink, mode="apply")["changed"], 0)
+
+                expand = [{"path": str(p), "old_text": "alpha", "new_text": "alpha beta"}]
+                self.assertEqual(run_text_replace_batch(expand, mode="apply")["changed"], 1)
+                self.assertEqual(p.read_text(encoding="utf-8"), "alpha beta\n")
+                self.assertEqual(run_text_replace_batch(expand, mode="apply")["changed"], 0)
+
+    def test_check_mode_errors_indent_hint_and_closest_window(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            md = d / "b.md"
+            md.write_text("# T\n## Usage\n", encoding="utf-8")
+            chk = run_text_replace_batch(
+                [{"path": str(md), "old_text": "## Usage\n", "new_text": "## API\n"}],
+                mode="check",
+            )
+            self.assertEqual(chk["changed"], 1)
+            self.assertEqual(md.read_text(encoding="utf-8"), "# T\n## Usage\n")
+
+            dup = d / "dup.txt"
+            dup.write_text("x\nx\n", encoding="utf-8")
+            with self.assertRaises(FastEditError) as ctx_dup:
+                run_text_replace_batch([{"path": str(dup), "old_text": "x\n", "new_text": "y\n"}])
+            self.assertIn("there 2 times", str(ctx_dup.exception))
+            self.assertEqual(dup.read_text(encoding="utf-8"), "x\nx\n")
+
+            with self.assertRaises(FastEditError) as ctx_miss:
+                run_text_replace_batch([{"path": str(dup), "old_text": "absent\n", "new_text": "y\n"}])
+            self.assertIn("there 0 times", str(ctx_miss.exception))
+
+            with self.assertRaises(FastEditError):
+                run_text_replace_batch([{"path": str(dup), "old_text": "", "new_text": "y\n"}])
+
+            ind = d / "indent.py"
+            ind.write_text("def g():\n    return 1\n", encoding="utf-8")
+            with self.assertRaises(FastEditError) as ctx_ind:
+                run_text_replace_batch(
+                    [{"path": str(ind), "old_text": "      return 1\n", "new_text": "    return 2\n"}]
+                )
+            self.assertIn("shifted by -2 spaces", str(ctx_ind.exception))
+
+            near = d / "near.txt"
+            near.write_text("alpha_value = 100\nbeta_value = 200\n", encoding="utf-8")
+            with self.assertRaises(FastEditError) as ctx_near:
+                run_text_replace_batch(
+                    [{"path": str(near), "old_text": "alpha_valeu = 100\n", "new_text": "ok\n"}]
+                )
+            self.assertIn("closest match near line", str(ctx_near.exception))
+
+    def test_validation_rollback_atomic_and_partial_commit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            py_f = d / "mod.py"
+            json_f = d / "cfg.json"
+            yml_f = d / "cfg.yml"
+            py_f.write_text("x = 1\n", encoding="utf-8")
+            json_f.write_text('{"a": 1}\n', encoding="utf-8")
+            yml_f.write_text("a: 1\n", encoding="utf-8")
+
+            with self.assertRaises(FastEditError):
+                run_text_replace_batch([{"path": str(py_f), "old_text": "x = 1", "new_text": "def f(:"}])
+            self.assertEqual(py_f.read_text(encoding="utf-8"), "x = 1\n")
+
+            with self.assertRaises(FastEditError):
+                run_text_replace_batch([{"path": str(json_f), "old_text": '{"a": 1}', "new_text": "{bad"}])
+            self.assertEqual(json_f.read_text(encoding="utf-8"), '{"a": 1}\n')
+
+            with self.assertRaises(FastEditError):
+                run_text_replace_batch([{"path": str(yml_f), "old_text": "a: 1", "new_text": "a: [1"}])
+            self.assertEqual(yml_f.read_text(encoding="utf-8"), "a: 1\n")
+
+            if shutil.which("gofmt"):
+                go_f = d / "bad.go"
+                go_f.write_text("package p\n\nconst v = 1\n", encoding="utf-8")
+                with self.assertRaises(FastEditError) as ctx_go:
+                    run_text_replace_batch(
+                        [{"path": str(go_f), "old_text": "package p\n", "new_text": "package (\n"}],
+                        validate="gofmt -e %s",
+                    )
+                self.assertIn("validate failed", str(ctx_go.exception))
+                self.assertEqual(go_f.read_text(encoding="utf-8"), "package p\n\nconst v = 1\n")
+
+            xml_f = d / "cat.xml"
+            svg_f = d / "icon.svg"
+            ini_f = d / "app.ini"
+            xml_f.write_text("<root><a/></root>\n", encoding="utf-8")
+            svg_f.write_text("<svg></svg>\n", encoding="utf-8")
+            ini_f.write_text("[sec]\nk = 1\n", encoding="utf-8")
+            with self.assertRaises(FastEditError) as ctx_xml:
+                run_text_replace_batch([{"path": str(xml_f), "old_text": "<a/>", "new_text": "<a>"}])
+            self.assertIn("invalid XML", str(ctx_xml.exception))
+            with self.assertRaises(FastEditError) as ctx_svg:
+                run_text_replace_batch([{"path": str(svg_f), "old_text": "</svg>", "new_text": ""}])
+            self.assertIn("invalid XML", str(ctx_svg.exception))
+            with self.assertRaises(FastEditError) as ctx_ini:
+                run_text_replace_batch([{"path": str(ini_f), "old_text": "[sec]", "new_text": "[sec"}])
+            self.assertIn("invalid INI", str(ctx_ini.exception))
+
+            missing_parent = d / "absent_dir" / "sub" / "nested.txt"
+            validate_and_write(missing_parent, b"ok\n", apply=False)
+            self.assertFalse(missing_parent.parent.exists())
+            if shutil.which("gofmt"):
+                missing_go = d / "absent_go" / "sub.go"
+                validate_and_write(missing_go, b"package p\n", apply=False)
+                self.assertFalse(missing_go.parent.exists())
+
+            f1 = d / "f1.txt"
+            f2 = d / "f2.txt"
+            f1.write_text("one\n", encoding="utf-8")
+            f2.write_text("two\n", encoding="utf-8")
+            bad_batch: list[dict[str, object]] = [
+                {"path": str(f1), "old_text": "one", "new_text": "ONE"},
+                {"path": str(f2), "old_text": "missing", "new_text": "TWO"},
+            ]
+            with self.assertRaises(FastEditError):
+                run_text_replace_batch(bad_batch, atomic=True)
+            self.assertEqual(f1.read_text(encoding="utf-8"), "one\n")
+
+            with _chdir(d):
+                with self.assertRaises(FastEditError) as ctx_partial:
+                    run_text_replace_batch(bad_batch, atomic=False)
+                self.assertIn("already committed:", str(ctx_partial.exception))
+                self.assertEqual(f1.read_text(encoding="utf-8"), "ONE\n")
+
+    def test_symlink_preserved_and_undo_ring(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            target = d / "real.txt"
+            link = d / "link.txt"
+            target.write_text("hello world\n", encoding="utf-8")
+            link.symlink_to(target)
+
+            with tempfile.TemporaryDirectory() as sdir, _chdir(d):
+                prev = os.environ.get("AAAH_STATE_DIR")
+                os.environ["AAAH_STATE_DIR"] = sdir
+                try:
+                    self.assertEqual(state_dir(d), Path(sdir))
+                    res = run_text_replace_batch(
+                        [{"path": str(link), "old_text": "world", "new_text": "aaah"}],
+                        mode="apply",
+                    )
+                    self.assertEqual(res["changed"], 1)
+                    self.assertTrue(link.is_symlink())
+                    self.assertEqual(target.read_text(encoding="utf-8"), "hello aaah\n")
+                    self.assertFalse((d / ".aaah").exists())
+                    entries = list_undo()
+                    self.assertEqual(len(entries), 1)
+                    restored = apply_undo()
+                    self.assertEqual(restored, [str(target.resolve())])
+                    self.assertEqual(target.read_text(encoding="utf-8"), "hello world\n")
+                    self.assertEqual(list_undo(), [])
+
+                    record_undo([(target, b"hello world\n")], cwd=d)
+                    self.assertEqual(len(list_undo(cwd=d)), 1)
+                finally:
+                    if prev is None:
+                        os.environ.pop("AAAH_STATE_DIR", None)
+                    else:
+                        os.environ["AAAH_STATE_DIR"] = prev
+
+    def test_skip_verify_tasks_guards_assert_and_readonly_cmd(self) -> None:
+        tasks: list[dict[str, object]] = [
+            {"copy": {"dest": "a.txt", "content": "ok\n"}},
+            {"shell": "printf x >> count", "changed_when": False},
+            {"command": "printf hi", "changed_when": False, "register": "v_info"},
+            {"assert": {"that": ["true"]}},
+            {
+                "block": [
+                    {"assert": {"that": ["1 == 1"]}},
+                    {"command": "true", "changed_when": False},
+                ]
+            },
+        ]
+        _skip_verify_tasks(tasks)
+        self.assertNotIn("when", tasks[0])
+        self.assertIs(tasks[1].get("when"), False)
+        self.assertNotIn("when", tasks[2])
+        self.assertIs(tasks[3].get("when"), False)
+        nested = tasks[4]["block"]
+        assert isinstance(nested, list)
+        self.assertIs(nested[0].get("when"), False)
+        self.assertIs(nested[1].get("when"), False)
+
+
+    def test_verify_skips_copy_from_deleted_source(self) -> None:
+        tasks: list[dict[str, object]] = [
+            {"copy": {"src": "a.sh", "dest": "tools/a.sh", "mode": "0755"}},
+            {"copy": {"src": str(Path.cwd() / "a.sh"), "dest": "tools/b.sh"}},
+            {"file": {"path": "a.sh", "state": "absent"}},
+        ]
+        _skip_verify_tasks(tasks)
+        self.assertIs(tasks[0].get("when"), False)
+        self.assertIs(tasks[1].get("when"), False)
+        self.assertNotIn("when", tasks[2])
+
+
+class TestPatternLiterals(unittest.TestCase):
+    def test_jinja_expressions_stay_templateable(self) -> None:
+        self.assertFalse(
+            _needs_literal_pattern("{{ pattern | default(omit) }}", False)
+        )
+        self.assertFalse(_needs_literal_pattern("{% if x %}a{% endif %}", False))
+        self.assertTrue(_needs_literal_pattern("interface{}", False))
+        self.assertTrue(_needs_literal_pattern("interface{}", True))
+
+    def test_prepare_tasks_keeps_role_arg_templateable(self) -> None:
+        tasks: list[dict[str, object]] = [
+            {
+                "go_restructure": {
+                    "pattern": "{{ pattern | default(omit) }}",
+                    "goal": "{{ goal | default(omit) }}",
+                }
+            }
+        ]
+        out = _prepare_tasks(tasks)
+        assert isinstance(out, list)
+        args = out[0]["go_restructure"]
+        assert isinstance(args, dict)
+        self.assertEqual(args["pattern"], "{{ pattern | default(omit) }}")
+        self.assertNotEqual(
+            type(args["pattern"]).__name__, "AnsibleUnsafeText"
+        )
+
+class TestEscapeRepair(unittest.TestCase):
+    def test_task_level_default_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "d.txt"
+            path.write_text("one\n", encoding="utf-8")
+            res = run_text_replace_batch(
+                [{"old_text": "one\n", "new_text": "two\n"}],
+                mode="apply",
+                default_path=str(path),
+            )
+            self.assertEqual(res["changed"], 1)
+            self.assertEqual(path.read_text(encoding="utf-8"), "two\n")
+
+    def test_double_escaped_newline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "p.toml"
+            path.write_text("a = 1\n", encoding="utf-8")
+            edits = [
+                {
+                    "path": str(path),
+                    "old_text": "a = 1\\n",
+                    "new_text": "b = 2\\n",
+                }
+            ]
+            res = run_text_replace_batch(edits, mode="apply")
+            self.assertEqual(res["changed"], 1)
+            self.assertEqual(path.read_text(encoding="utf-8"), "b = 2\n")
+            again = run_text_replace_batch(edits, mode="check")
+            self.assertEqual(again["changed"], 0)
+
+
+class TestYamlHint(unittest.TestCase):
+    def test_hint_prints_once_for_stdin(self) -> None:
+        from aaah.cli import _HINTED
+
+        prev = _HINTED["done"]
+        _HINTED["done"] = False
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(buf):
+                _print_yaml_hint(ValueError("x"), True)
+                _print_yaml_hint(ValueError("x"), True)
+                _print_yaml_hint(ValueError("x"), False)
+        finally:
+            _HINTED["done"] = prev
+        self.assertEqual(buf.getvalue().count("hint:"), 1)
+
+
+class TestIndentRepair(unittest.TestCase):
+    def test_repair_uniform_missing_indent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "m.py"
+            path.write_text(
+                "def f():\n    x = 1\n    y = 2\n", encoding="utf-8"
+            )
+            edits = [
+                {
+                    "path": str(path),
+                    "old_text": "x = 1\ny = 2\n",
+                    "new_text": "x = 10\ny = 20\n",
+                }
+            ]
+            res = run_text_replace_batch(edits, mode="apply")
+            self.assertEqual(res["changed"], 1)
+            self.assertEqual(
+                path.read_text(encoding="utf-8"),
+                "def f():\n    x = 10\n    y = 20\n",
+            )
+            # The verify pass reruns the same unshifted edit.
+            again = run_text_replace_batch(edits, mode="check")
+            self.assertEqual(again["changed"], 0)
+
+    def test_repair_uniform_extra_indent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "m.py"
+            path.write_text(
+                "def f():\n    x = 1\n    y = 2\n", encoding="utf-8"
+            )
+            edits = [
+                {
+                    "path": str(path),
+                    "old_text": "          x = 1\n          y = 2\n",
+                    "new_text": "          x = 10\n          y = 20\n",
+                }
+            ]
+            res = run_text_replace_batch(edits, mode="apply")
+            self.assertEqual(res["changed"], 1)
+            self.assertEqual(
+                path.read_text(encoding="utf-8"),
+                "def f():\n    x = 10\n    y = 20\n",
+            )
+            again = run_text_replace_batch(edits, mode="check")
+            self.assertEqual(again["changed"], 0)
+
+    def test_no_repair_when_shift_is_not_uniform(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "m.py"
+            path.write_text(
+                "def f():\n    if x:\n        return 1\n", encoding="utf-8"
+            )
+            with self.assertRaises(FastEditError):
+                run_text_replace_batch(
+                    [
+                        {
+                            "path": str(path),
+                            "old_text": "if x:\nreturn 1\n",
+                            "new_text": "if x:\nreturn 2\n",
+                        }
+                    ],
+                    mode="apply",
+                )
+            self.assertIn("return 1", path.read_text(encoding="utf-8"))
+
+    def test_no_repair_when_window_is_ambiguous(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "m.py"
+            path.write_text(
+                "def f():\n    x = 1\n    y = 2\n\n"
+                "def g():\n    x = 1\n    y = 2\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(FastEditError):
+                run_text_replace_batch(
+                    [
+                        {
+                            "path": str(path),
+                            "old_text": "x = 1\ny = 2\n",
+                            "new_text": "x = 10\ny = 20\n",
+                        }
+                    ],
+                    mode="apply",
+                )
+
+
+if __name__ == "__main__":
+
+    unittest.main()

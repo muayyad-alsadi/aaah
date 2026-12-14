@@ -10,18 +10,20 @@ Usage:
             old_text: 'return err'
             new_text: 'return f"fail: {err}"'
     YML
+    aaah --jsonl <<'JSONL'                      # newline-delimited JSON tasks (auto-detected)
     aaah --no-verify <<'YML'                    # skip automatic idempotency --check pass
-    aaah --retry [--from N | --from-failed]     # retry last failed stdin batch (.aaah/last.yml)
+    aaah --retry [--from N | --from-failed]     # retry last failed stdin batch
     aaah --init [python|golang]                 # wire AGENTS.md & docs/agents/ansible.md
     aaah --roles                                # list bundled and project roles
-    aaah undo [--list]                          # revert the last text_replace batch
+    aaah undo [--list]                          # revert the last batch
     aaah --check --diff <<'YML'                 # ansible-playbook flags pass through
     aaah site.yml                               # full Ansible playbook file
 
 Flags handled by aaah:
+    --jsonl          Force JSONL task list parsing on stdin (auto-detected on leading '{').
     --no-verify      Skip the automatic --check idempotency pass (or set AAAH_NO_VERIFY=1).
     --verify         Force the --check idempotency pass on (default).
-    --retry          Re-run the last failed batch saved in .aaah/last.yml.
+    --retry          Re-run the last failed batch saved in external state storage.
     --from N         With --retry, start at 1-based task N (slices bare task list).
     --from-failed    With --retry, start at the task that failed in the last run.
     --init [LANG]    Wire AGENTS.md and docs/agents/ansible.md using aaah itself.
@@ -37,23 +39,16 @@ import io
 import json
 import os
 import pathlib
-import shlex
-import shutil
 import signal
-import subprocess
 import sys
-import tempfile
-import types
 from pathlib import Path
 from typing import Any
 
 from aaah import __version__
-from aaah.fast import FastEditError, apply_undo, list_undo
 
 HERE = Path(__file__).resolve().parent
 TEMPLATES = HERE / "templates"
 LANG_ALIASES = {"py": "python", "python": "python", "go": "golang", "golang": "golang"}
-STATE_DIR_NAME = ".aaah"
 
 
 def _configure_env() -> None:
@@ -66,10 +61,19 @@ def _configure_env() -> None:
             str(Path.home() / ".ansible" / "roles"),
         ]
         os.environ["ANSIBLE_ROLES_PATH"] = os.pathsep.join(paths)
+    if "ansible.constants" in sys.modules:
+        import ansible.constants as ac
+
+        vars(ac)["DEFAULT_ROLES_PATH"] = [
+            p for p in os.environ["ANSIBLE_ROLES_PATH"].split(os.pathsep) if p
+        ]
 
 
 def bootstrap() -> None:
     """Set the config and ensure Ansible can be imported."""
+    import shlex
+    import shutil
+
     _configure_env()
     try:
         import ansible  # noqa: F401
@@ -89,9 +93,63 @@ def bootstrap() -> None:
     os.execvp(cmd[0], [*cmd, "-m", "aaah.cli", *sys.argv[1:]])  # noqa: S606
 
 
+def _parse_role_spec_fast(text: str) -> tuple[str, list[tuple[str, bool]]] | None:
+    """Parse standard meta/argument_specs.yml without importing PyYAML."""
+    short_desc = ""
+    opts: list[tuple[str, bool]] = []
+    in_main = False
+    in_opts = False
+    opt_indent: int | None = None
+    cur_opt: str | None = None
+    cur_req = False
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if "&" in raw or "*" in raw:
+            return None
+        indent = len(raw) - len(raw.lstrip(" "))
+        if stripped == "main:":
+            in_main = True
+            continue
+        if not in_main:
+            continue
+        if indent <= 2 and stripped != "main:":
+            break
+        if stripped.startswith("short_description:"):
+            val = stripped.split(":", 1)[1].strip()
+            if not val or val[0] in ("|", ">"):
+                return None
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+                val = val[1:-1]
+            short_desc = val
+            in_opts = False
+        elif stripped == "options:" and indent == 4:
+            in_opts = True
+            opt_indent = None
+        elif in_opts:
+            if indent <= 4:
+                in_opts = False
+                continue
+            if opt_indent is None:
+                opt_indent = indent
+            if indent == opt_indent and ":" in stripped:
+                if cur_opt is not None:
+                    opts.append((cur_opt, cur_req))
+                key, rest = stripped.split(":", 1)
+                cur_opt = key.strip()
+                cur_req = rest.strip().startswith("{") and "required: true" in rest
+            elif indent == opt_indent + 2 and cur_opt is not None and stripped.startswith("required:"):
+                cur_req = stripped.split(":", 1)[1].strip().lower() == "true"
+    if cur_opt is not None:
+        opts.append((cur_opt, cur_req))
+    if not short_desc:
+        return None
+    return short_desc, opts
+
+
 def _list_roles() -> int:
     """Print bundled and project roles with their argument specs."""
-    _configure_env()
     role_dirs: list[Path] = []
     for base in (HERE / "roles", Path.cwd() / ".agents" / "roles"):
         if base.is_dir():
@@ -102,28 +160,41 @@ def _list_roles() -> int:
         if name in seen:
             continue
         seen.add(name)
-        proc = subprocess.run(
-            ["ansible-doc", "-t", "role", "-r", str(role_dir.parent), "--json", name],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if proc.returncode != 0:
+        spec_file = role_dir / "meta" / "argument_specs.yml"
+        try:
+            raw_text = spec_file.read_text(encoding="utf-8")
+        except OSError:
             print(f"- `{name}`")
             continue
-        data = json.loads(proc.stdout)
-        for rname, doc in data.items():
-            main_ep = doc["entry_points"]["main"]
+        parsed = _parse_role_spec_fast(raw_text)
+        if parsed is not None:
+            short_desc, raw_list = parsed
+            opts = ", ".join(
+                f"`{k}`{'' if req else '?'}" for k, req in sorted(raw_list)
+            )
+            print(f"- `{name}`: {short_desc} Vars: {opts}.")
+            continue
+        import yaml
+
+        try:
+            spec = yaml.safe_load(raw_text)
+            main_ep = spec["argument_specs"]["main"]
+            short_desc = main_ep["short_description"]
+            raw_opts = main_ep.get("options") or {}
             opts = ", ".join(
                 f"`{k}`{'' if v.get('required') else '?'}"
-                for k, v in main_ep.get("options", {}).items()
+                for k, v in sorted(raw_opts.items())
             )
-            print(f"- `{rname}`: {main_ep['short_description']} Vars: {opts}.")
+            print(f"- `{name}`: {short_desc} Vars: {opts}.")
+        except (KeyError, TypeError, yaml.YAMLError):
+            print(f"- `{name}`")
     return 0
 
 
 def _run_undo_cmd(argv: list[str]) -> int:
     """Restore or list recent undo snapshots: aaah undo [--list]."""
+    from aaah.fast import FastEditError, apply_undo, list_undo
+
     if argv == ["--list"]:
         items = list_undo()
         if not items:
@@ -195,9 +266,23 @@ def _build_init_tasks(lang: str) -> str:
 
 
 STDIN = "/dev/stdin"
-VIRTUAL = str(Path.cwd() / "<stdin>")
 PLAY_KEYS = {"hosts", "import_playbook", "ansible.builtin.import_playbook"}
-_STATE = {"source": ""}
+_STATE = {"source": "", "virtual": str(Path.cwd() / "<stdin>")}
+_HINTED = {"done": False}
+
+_YAML_TRAP_HINT = (
+    "aaah: hint: the batch failed to parse. If the YAML used indented blocks, "
+    "retry as JSONL: one JSON object per line (aaah --jsonl, or a leading '{').\n"
+)
+
+
+def _print_yaml_hint(exc: BaseException, is_stdin: bool) -> None:
+    """Print the JSONL hint once when the stdin task list fails to parse."""
+    del exc
+    if is_stdin and not _HINTED["done"]:
+        _HINTED["done"] = True
+        sys.stderr.write(_YAML_TRAP_HINT)
+        sys.stderr.flush()
 
 _VERIFY_SKIP_ASSERT = frozenset({"assert", "ansible.builtin.assert"})
 _VERIFY_SKIP_CMD = frozenset(
@@ -223,23 +308,43 @@ def _guard_task_for_verify(task: dict[object, object]) -> None:
 
 
 def _guard_task_list_for_verify(tasks: list[object]) -> None:
+    deleted: set[str] = set()
     for item in tasks:
-        if isinstance(item, dict):
-            _guard_task_for_verify(item)
+        if not isinstance(item, dict):
+            continue
+        fm = item.get("file") or item.get("ansible.builtin.file")
+        if isinstance(fm, dict) and str(fm.get("state", "")).lower() == "absent":
+            target = fm.get("path") or fm.get("dest") or fm.get("name")
+            if isinstance(target, str):
+                deleted.add(str(Path(target).resolve()))
+    for item in tasks:
+        if not isinstance(item, dict):
+            continue
+        _guard_task_for_verify(item)
+        if not deleted:
+            continue
+        cp = item.get("copy") or item.get("ansible.builtin.copy")
+        if isinstance(cp, dict):
+            src = cp.get("src")
+            if isinstance(src, str) and str(Path(src).resolve()) in deleted:
+                item["when"] = False
 
 
 def _skip_verify_tasks(ds: object) -> object:
     """In the --verify second pass, skip assert and read-only command/shell tasks."""
     if not isinstance(ds, list):
         return ds
-    for item in ds:
-        if not isinstance(item, dict):
-            continue
-        for key in ("tasks", "pre_tasks", "post_tasks", "handlers"):
-            nested = item.get(key)
-            if isinstance(nested, list):
-                _guard_task_list_for_verify(nested)
-        _guard_task_for_verify(item)
+    if any(isinstance(item, dict) and "hosts" in item for item in ds):
+        for item in ds:
+            if not isinstance(item, dict):
+                continue
+            for key in ("tasks", "pre_tasks", "post_tasks", "handlers"):
+                nested = item.get(key)
+                if isinstance(nested, list):
+                    _guard_task_list_for_verify(nested)
+            _guard_task_for_verify(item)
+        return ds
+    _guard_task_list_for_verify(ds)
     return ds
 
 
@@ -250,54 +355,159 @@ def _auto_copy_validator(dest: str) -> str | None:
     suffix = Path(dest).suffix.lower()
     if suffix == ".py":
         return "python3 -m py_compile %s"
-    if suffix == ".go" and shutil.which("gofmt"):
-        return "gofmt -e %s"
+    if suffix == ".go":
+        import shutil
+
+        if shutil.which("gofmt"):
+            return "gofmt -e %s"
     if suffix == ".json":
         return "python3 -m json.tool %s"
     return None
 
 
-def _prepare_tasks(ds: object, *, start_from: int = 0) -> object:
-    """Apply auto-unsafe on text_replace, auto-validate on copy, and optional --from slicing."""
+def _has_vars_decl(node: dict[object, object]) -> bool:
+    if any(node.get(k) for k in ("vars", "vars_files", "vars_prompt", "loop")):
+        return True
+    return any(isinstance(k, str) and k.startswith("with_") for k in node)
+
+
+def _adds_vars_after(node: dict[object, object]) -> bool:
+    if node.get("register"):
+        return True
+    return any(
+        k in node
+        for k in (
+            "set_fact",
+            "ansible.builtin.set_fact",
+            "include_vars",
+            "ansible.builtin.include_vars",
+        )
+    )
+
+
+def _needs_literal_copy(content: str, task_has_vars: bool) -> bool:
+    if not task_has_vars:
+        return True
+    if "${{" in content or "{{-" in content or "{{ ." in content:
+        return True
+    if "{{" in content:
+        import re
+
+        if re.search(r"\{\{[^\n}]*\s\.[A-Za-z_]", content):
+            return True
+    if "{{" in content or "{%" in content:
+        import jinja2
+
+        try:
+            jinja2.Environment(autoescape=True).parse(content)
+        except jinja2.TemplateSyntaxError:
+            return True
+    return False
+
+
+def _needs_literal_pattern(val: str, task_has_vars: bool) -> bool:
+    # Never freeze a Jinja expression: role tasks such as
+    # pattern: '{{ pattern | default(omit) }}' must stay templateable.
+    if "{{" in val or "{%" in val or "{#" in val:
+        return False
+    return not task_has_vars or "{}" in val
+
+
+def _prepare_tasks(
+    ds: object, *, start_from: int = 0, has_cli_vars: bool = False
+) -> object:
+    """Apply auto-unsafe, auto-validate on copy, and optional --from slicing."""
     try:
         from ansible.utils.unsafe_proxy import wrap_var  # type: ignore[import-untyped]
     except ImportError:
         wrap_var = None
 
-    def walk(node: object) -> None:
-        if isinstance(node, list):
-            for item in node:
-                walk(item)
-            return
-        if not isinstance(node, dict):
-            return
+    def prepare_task(node: dict[object, object], scope_has_vars: bool) -> bool:
+        task_has_vars = scope_has_vars or _has_vars_decl(node)
         tr = node.get("text_replace")
-        if wrap_var is not None and isinstance(tr, dict) and isinstance(tr.get("edits"), list):
+        if (
+            wrap_var is not None
+            and isinstance(tr, dict)
+            and isinstance(tr.get("edits"), list)
+        ):
             for edit in tr["edits"]:
                 if isinstance(edit, dict):
                     for field in ("old_text", "new_text"):
                         if isinstance(edit.get(field), str):
                             edit[field] = wrap_var(edit[field])
+
         for ckey in _COPY_KEYS:
             cp = node.get(ckey)
-            if isinstance(cp, dict) and "dest" in cp and "content" in cp:
+            if isinstance(cp, dict):
+                content = cp.get("content")
+                if (
+                    wrap_var is not None
+                    and isinstance(content, str)
+                    and _needs_literal_copy(content, task_has_vars)
+                ):
+                    cp["content"] = wrap_var(content)
                 val = cp.get("validate")
-                if val is False or (isinstance(val, str) and val.lower() in ("false", "none")):
-                    cp.pop("validate", None)
-                elif val is None and isinstance(cp.get("dest"), str):
-                    auto = _auto_copy_validator(cp["dest"])
-                    if auto:
-                        cp["validate"] = auto
-        for key in ("tasks", "pre_tasks", "post_tasks", "handlers", "block", "rescue", "always"):
-            if key in node:
-                walk(node[key])
+                if ckey == "copy":
+                    if isinstance(val, str) and val.lower() in ("false", "none"):
+                        cp["validate"] = False
+                elif "dest" in cp and "content" in cp:
+                    if val is False or (
+                        isinstance(val, str) and val.lower() in ("false", "none")
+                    ):
+                        cp.pop("validate", None)
+                    elif val is None and isinstance(cp.get("dest"), str):
+                        auto = _auto_copy_validator(cp["dest"])
+                        if auto:
+                            cp["validate"] = auto
+
+        if wrap_var is not None:
+            gr = node.get("go_restructure")
+            if isinstance(gr, dict):
+                for field in ("pattern", "goal"):
+                    val = gr.get(field)
+                    if isinstance(val, str) and _needs_literal_pattern(val, task_has_vars):
+                        gr[field] = wrap_var(val)
+            inc = node.get("include_role") or node.get("ansible.builtin.include_role")
+            tvars = node.get("vars")
+            if (
+                isinstance(inc, dict)
+                and inc.get("name") == "go_restructure"
+                and isinstance(tvars, dict)
+            ):
+                for field in ("pattern", "goal"):
+                    val = tvars.get(field)
+                    if isinstance(val, str) and _needs_literal_pattern(val, task_has_vars):
+                        tvars[field] = wrap_var(val)
+
+        nested_vars = task_has_vars
+        for bkey in ("block", "rescue", "always"):
+            nested = node.get(bkey)
+            if isinstance(nested, list):
+                nested_vars = walk_list(nested, nested_vars)
+        return nested_vars or _adds_vars_after(node)
+
+    def walk_list(items: list[object], base_has_vars: bool) -> bool:
+        cur = base_has_vars
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if any(k in item for k in ("hosts", "tasks", "pre_tasks", "post_tasks", "handlers")):
+                pvars = cur or _has_vars_decl(item)
+                for sec in ("pre_tasks", "tasks", "post_tasks", "handlers"):
+                    sub = item.get(sec)
+                    if isinstance(sub, list):
+                        pvars = walk_list(sub, pvars)
+            else:
+                cur = prepare_task(item, cur)
+        return cur
 
     if start_from > 1 and isinstance(ds, list) and len(ds) == 1 and isinstance(ds[0], dict):
         tasks = ds[0].get("tasks")
         if isinstance(tasks, list):
             ds[0]["tasks"] = tasks[start_from - 1 :]
 
-    walk(ds)
+    if isinstance(ds, list):
+        walk_list(ds, has_cli_vars)
     return ds
 
 
@@ -316,7 +526,7 @@ class _Path(pathlib.Path):
     """Error messages read source lines from the file; serve stdin text."""
 
     def open(self, *args: Any, **kwargs: Any) -> Any:
-        if str(self) == VIRTUAL:
+        if str(self) == _STATE["virtual"]:
             return io.StringIO(_STATE["source"])
         return super().open(*args, **kwargs)
 
@@ -329,6 +539,7 @@ def _split_aaah_flags(
         "init_mode": False,
         "init_lang": None,
         "verify": os.environ.get("AAAH_NO_VERIFY") != "1",
+        "jsonl": False,
         "retry": False,
         "from_task": 0,
         "from_failed": False,
@@ -348,6 +559,9 @@ def _split_aaah_flags(
         elif arg.startswith("--init="):
             opts["init_mode"] = True
             opts["init_lang"] = arg.split("=", 1)[1]
+            idx += 1
+        elif arg == "--jsonl":
+            opts["jsonl"] = True
             idx += 1
         elif arg == "--verify":
             opts["verify"] = True
@@ -389,8 +603,27 @@ def _parse_positive_int(raw: str, flag: str) -> int:
     return val
 
 
+def _parse_jsonl(source: str) -> list[dict[str, Any]]:
+    """Parse newline-delimited JSON objects into a list of task/play dicts."""
+    items: list[dict[str, Any]] = []
+    for lineno, raw in enumerate(source.splitlines(), start=1):
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        try:
+            obj = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            sys.exit(f"aaah: invalid JSONL on line {lineno}: {exc}")
+        if not isinstance(obj, dict):
+            sys.exit(f"aaah: invalid JSONL on line {lineno}: expected JSON object")
+        items.append(obj)
+    return items
+
+
 def _state_paths() -> tuple[Path, Path]:
-    base = Path.cwd() / STATE_DIR_NAME
+    from aaah.fast import state_dir
+
+    base = state_dir()
     return base / "last.yml", base / "last.meta.json"
 
 
@@ -406,13 +639,13 @@ def _save_failed_run(source: str, meta_tmp: Path, *, verify: bool, extra_args: l
     ft = int(meta.get("failed_task") or 0)
     if ft > 0:
         print(
-            f"> saved .aaah/last.yml (failed at t{ft}); fix it and run "
+            f"> saved {last_yml} (failed at t{ft}); fix it and run "
             f"'aaah --retry' (or 'aaah --retry --from-failed')",
             file=sys.stderr,
         )
     else:
         print(
-            "> saved .aaah/last.yml; fix it and run 'aaah --retry'",
+            f"> saved {last_yml}; fix it and run 'aaah --retry'",
             file=sys.stderr,
         )
 
@@ -437,7 +670,11 @@ def _dispatch_early(argv: list[str]) -> int | None:
     return None
 
 
-def main(argv: list[str]) -> None:
+def main(argv: list[str], *, stdin_bytes: bytes | None = None) -> None:
+    import shutil
+    import tempfile
+    import types
+
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     early_rc = _dispatch_early(argv)
     if early_rc is not None:
@@ -453,8 +690,18 @@ def main(argv: list[str]) -> None:
         _error_utils,
     )
 
-    def patch(source: str, *, trigger: str = STDIN, start_from: int = 0) -> None:
+    def patch(
+        source: str,
+        *,
+        trigger: str = STDIN,
+        start_from: int = 0,
+        jsonl: bool = False,
+        has_cli_vars: bool = False,
+    ) -> None:
+        virtual = str(Path.cwd() / "<stdin>")
         _STATE["source"] = source
+        _STATE["virtual"] = virtual
+        use_jsonl = jsonl or source.lstrip().startswith("{")
         data = source.encode()
         orig_load: Any = Playbook.load
 
@@ -462,25 +709,40 @@ def main(argv: list[str]) -> None:
             if file_name == trigger or (
                 trigger != STDIN and str(Path(file_name).resolve()) == trigger
             ):
-                file_name = VIRTUAL
-            return orig_load(file_name, variable_manager, loader)
+                file_name = virtual
+            try:
+                return orig_load(file_name, variable_manager, loader)
+            except Exception as exc:
+                _print_yaml_hint(exc, True)
+                raise
 
         orig_get: Any = DataLoader._get_file_contents
 
         def get(self: Any, file_name: str) -> tuple[bytes, bool]:
-            if file_name == VIRTUAL:
+            if file_name == virtual:
                 return data, True
             return orig_get(self, file_name)
 
         orig_from_file: Any = DataLoader.load_from_file
 
         def from_file(self: Any, file_name: str, *args: Any, **kwargs: Any) -> Any:
-            ds = orig_from_file(self, file_name, *args, **kwargs)
-            if self.path_dwim(file_name) == VIRTUAL:
+            if use_jsonl and self.path_dwim(file_name) == virtual:
+                ds: Any = _parse_jsonl(source)
                 ds = as_playbook(ds)
-                ds = _prepare_tasks(ds, start_from=start_from)
+                ds = _prepare_tasks(ds, start_from=start_from, has_cli_vars=has_cli_vars)
+                if os.environ.get("AP_FAIL_ON_CHANGE") == "1":
+                    ds = _skip_verify_tasks(ds)
+                return ds
+            try:
+                ds = orig_from_file(self, file_name, *args, **kwargs)
+            except Exception as exc:
+                _print_yaml_hint(exc, self.path_dwim(file_name) == virtual)
+                raise
+            if self.path_dwim(file_name) == virtual:
+                ds = as_playbook(ds)
+                ds = _prepare_tasks(ds, start_from=start_from, has_cli_vars=has_cli_vars)
             else:
-                ds = _prepare_tasks(ds)
+                ds = _prepare_tasks(ds, has_cli_vars=has_cli_vars)
             if os.environ.get("AP_FAIL_ON_CHANGE") == "1":
                 ds = _skip_verify_tasks(ds)
             return ds
@@ -493,12 +755,16 @@ def main(argv: list[str]) -> None:
         dl_cls.load_from_file = from_file
         err_mod.pathlib = types.SimpleNamespace(Path=_Path)
 
-    def _patch_file_loader(*, start_from: int = 0) -> None:
+    def _patch_file_loader(*, start_from: int = 0, has_cli_vars: bool = False) -> None:
         orig_from_file: Any = DataLoader.load_from_file
 
         def from_file(self: Any, file_name: str, *args: Any, **kwargs: Any) -> Any:
-            ds = orig_from_file(self, file_name, *args, **kwargs)
-            ds = _prepare_tasks(ds, start_from=start_from)
+            try:
+                ds = orig_from_file(self, file_name, *args, **kwargs)
+            except Exception as exc:
+                _print_yaml_hint(exc, False)
+                raise
+            ds = _prepare_tasks(ds, start_from=start_from, has_cli_vars=has_cli_vars)
             if os.environ.get("AP_FAIL_ON_CHANGE") == "1":
                 ds = _skip_verify_tasks(ds)
             return ds
@@ -550,12 +816,15 @@ def main(argv: list[str]) -> None:
 
         start_from = int(opts["from_task"])
         verify = bool(opts["verify"])
+        has_cli_vars = any(
+            a in ("-e", "--extra-vars") or a.startswith(("-e", "--extra-vars=")) for a in args
+        )
         use_stdin = False
 
         if opts["retry"]:
             last_yml, last_meta = _state_paths()
             if not last_yml.is_file():
-                sys.exit("aaah --retry: no saved failed batch (.aaah/last.yml)")
+                sys.exit(f"aaah --retry: no saved failed batch ({last_yml})")
             saved_meta: dict[str, Any] = {}
             if last_meta.is_file():
                 saved_meta = json.loads(last_meta.read_text(encoding="utf-8"))
@@ -563,11 +832,21 @@ def main(argv: list[str]) -> None:
                 start_from = int(saved_meta.get("failed_task") or 0)
             if not args and isinstance(saved_meta.get("args"), list):
                 args = [str(a) for a in saved_meta["args"]]
+                has_cli_vars = any(
+                    a in ("-e", "--extra-vars") or a.startswith(("-e", "--extra-vars="))
+                    for a in args
+                )
             if "--verify" not in argv and "--no-verify" not in argv:
                 verify = bool(saved_meta.get("verify", verify))
             stdin_source = last_yml.read_text(encoding="utf-8")
             trigger = str(last_yml.resolve())
-            patch(stdin_source, trigger=trigger, start_from=start_from)
+            patch(
+                stdin_source,
+                trigger=trigger,
+                start_from=start_from,
+                jsonl=bool(opts["jsonl"]),
+                has_cli_vars=has_cli_vars,
+            )
             args.append(trigger)
             use_stdin = True
         elif opts["init_mode"]:
@@ -577,19 +856,27 @@ def main(argv: list[str]) -> None:
             ) as tmp_f:
                 tmp_f.write(_build_init_tasks(lang))
                 init_tmp = Path(tmp_f.name)
-            _patch_file_loader()
+            _patch_file_loader(has_cli_vars=has_cli_vars)
             args.append(str(init_tmp))
         elif not _has_playbook_arg(args):
             use_stdin = True
-            if sys.stdin.isatty():
-                sys.exit("aaah: give tasks on stdin, or a playbook file")
-            stdin_source = sys.stdin.read()
+            if stdin_bytes is not None:
+                stdin_source = stdin_bytes.decode("utf-8", errors="replace")
+            else:
+                if sys.stdin.isatty():
+                    sys.exit("aaah: give tasks on stdin, or a playbook file")
+                stdin_source = sys.stdin.read()
             if not stdin_source.strip():
                 sys.exit("aaah: no tasks on stdin")
-            patch(stdin_source, start_from=start_from)
+            patch(
+                stdin_source,
+                start_from=start_from,
+                jsonl=bool(opts["jsonl"]),
+                has_cli_vars=has_cli_vars,
+            )
             args.append(STDIN)
         else:
-            _patch_file_loader(start_from=start_from)
+            _patch_file_loader(start_from=start_from, has_cli_vars=has_cli_vars)
 
         with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as mf:
             meta_tmp = Path(mf.name)
@@ -612,7 +899,7 @@ def main(argv: list[str]) -> None:
                 if use_stdin and stdin_source is not None:
                     _save_failed_run(stdin_source, meta_tmp, verify=verify, extra_args=orig_args)
                 raise SystemExit(rc2)
-        if opts["retry"]:
+        if use_stdin:
             _clear_failed_run()
     finally:
         os.environ.pop("AAAH_META_FILE", None)
@@ -624,6 +911,36 @@ def main(argv: list[str]) -> None:
             shutil.rmtree(path, ignore_errors=True)
 
 
+_VALUE_FLAGS = frozenset(
+    {"--init", "--from", "--cleanup", "-e", "--extra-vars", "-i", "-t", "-l", "-M", "--forks"}
+)
+
+
+def _scan_argv_for_daemon(argv: list[str]) -> tuple[bool, bool]:
+    """Return (daemon_eligible, needs_stdin) without loading Ansible."""
+    opts, rest = _split_aaah_flags(list(argv))
+    if opts["init_mode"] or opts["retry"]:
+        return True, False
+    has_playbook = False
+    skip_next = False
+    for arg in rest:
+        if skip_next:
+            skip_next = False
+            continue
+        if arg in _VALUE_FLAGS:
+            skip_next = True
+            continue
+        if arg.startswith("-"):
+            continue
+        has_playbook = True
+        break
+    if has_playbook:
+        return True, False
+    if sys.stdin.isatty():
+        return False, False
+    return True, True
+
+
 def entry() -> None:
     """Console script entry point with fast_exit when Ansible is loaded."""
     argv = sys.argv[1:]
@@ -632,10 +949,28 @@ def entry() -> None:
         if early_rc != 0:
             raise SystemExit(early_rc)
         return
+    stdin_bytes: bytes | None = None
+    eligible, needs_stdin = _scan_argv_for_daemon(argv)
+    if (
+        eligible
+        and os.environ.get("AAAH_NO_DAEMON") != "1"
+        and "-h" not in argv
+        and "--help" not in argv
+    ):
+        from aaah.daemon import spawn_daemon, try_run_via_daemon
+
+        if needs_stdin:
+            stdin_bytes = sys.stdin.buffer.read()
+        rc = try_run_via_daemon(argv, stdin_bytes)
+        if rc is not None:
+            if rc != 0:
+                raise SystemExit(rc)
+            return
+        spawn_daemon()
     bootstrap()
     from aaah.ap_hack import fast_exit
 
-    fast_exit(main, argv)
+    fast_exit(lambda args: main(args, stdin_bytes=stdin_bytes), argv)
 
 
 if __name__ == "__main__":

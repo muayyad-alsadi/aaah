@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -198,6 +199,51 @@ class RopeRefactorTests(unittest.TestCase):
         (self.root / "bad.py").write_text("def broken(\n", encoding="utf-8")
         with self.assertRaises(rope_refactor.RefactorError):
             self._run(op="rename", path="bad.py", symbol="broken", to="fixed")
+
+    def test_move_autocreates_missing_target_and_check_is_clean(self) -> None:
+        (self.root / "newpkg").mkdir(exist_ok=True)
+        (self.root / "newpkg" / "__init__.py").write_text("", encoding="utf-8")
+        chk = self._run(
+            op="move", path="src.py", symbol="other", to="newpkg/moved.py", check=True
+        )
+        self.assertTrue(chk["changed"])
+        self.assertFalse((self.root / "newpkg" / "moved.py").exists())
+
+        applied = self._run(
+            op="move", path="src.py", symbol="other", to="newpkg/moved.py"
+        )
+        self.assertTrue(applied["changed"])
+        self.assertIn("def other(val):", (self.root / "newpkg" / "moved.py").read_text())
+        self.assertFalse(
+            self._run(
+                op="move", path="src.py", symbol="other", to="newpkg/moved.py"
+            )["changed"]
+        )
+
+
+    def test_path_may_be_relative_to_cwd_when_root_is_a_subdir(self) -> None:
+        pkg = self.root / "pkg"
+        pkg.mkdir()
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+        (pkg / "mod.py").write_text(
+            "def helper(v):\n    return v\n", encoding="utf-8"
+        )
+        prev = Path.cwd()
+        os.chdir(self.root)
+        try:
+            res = rope_refactor.run(
+                {
+                    "root": str(pkg),
+                    "op": "rename",
+                    "path": "pkg/mod.py",
+                    "symbol": "helper",
+                    "to": "assist",
+                }
+            )
+        finally:
+            os.chdir(prev)
+        self.assertTrue(res["changed"])
+        self.assertIn("def assist(v):", (pkg / "mod.py").read_text())
 
 
 class RopeRestructureTests(unittest.TestCase):

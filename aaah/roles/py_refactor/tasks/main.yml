@@ -1,24 +1,12 @@
 # py_refactor: see meta/argument_specs.yml
 - name: "py_refactor {{ op }} on {{ path }}"
-  command:
-    argv: [python3, '{{ role_path }}/files/rope_refactor.py']
-    stdin: >-
-      {{
-        {
-          'op': op,
-          'path': path,
-          'root': root | default(playbook_dir),
-          'symbol': symbol | default(none),
-          'to': to | default(none),
-          'lines': lines | default(none),
-          'params': params | default(none),
-          'docs': docs | default(false),
-          'check': ansible_check_mode,
-        } | to_json
-      }}
+  py_refactor:
+    op: '{{ op }}'
+    path: '{{ path }}'
+    root: '{{ root | default(playbook_dir) }}'
+    symbol: '{{ symbol | default(omit) }}'
+    to: '{{ to | default(omit) }}'
+    lines: '{{ lines | default(omit) }}'
+    params: '{{ params | default(omit) }}'
+    docs: '{{ docs | default(false) }}'
   register: _py_refactor_cmd
-  check_mode: false
-  changed_when: >-
-    _py_refactor_cmd.rc == 0
-    and (_py_refactor_cmd.stdout | from_json).changed
-  failed_when: _py_refactor_cmd.rc != 0

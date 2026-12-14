@@ -16,7 +16,7 @@ class ActionModule(ActionBase):
     def run(self, tmp: Any = None, task_vars: Any = None) -> dict[str, Any]:
         super().run(tmp, task_vars)
         args = self._task.args or {}
-        edits = args.get("edits")
+        edits: Any = args.get("edits")
         validate = args.get("validate")
         autofix = bool(args.get("autofix", False))
         atomic = bool(args.get("atomic", False))
@@ -30,6 +30,7 @@ class ActionModule(ActionBase):
                 autofix=autofix,
                 atomic=atomic,
                 show_diff=show_diff,
+                default_path=args.get("path"),
             )
         except Exception as exc:
             return {"failed": True, "msg": str(exc)}
