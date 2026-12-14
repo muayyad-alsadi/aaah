@@ -93,6 +93,66 @@ class TestInit(unittest.TestCase):
             finally:
                 os.close(fd)
 
+    def test_init_golang_missing_tools_outputs_markdown_without_tty(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(ROOT) + (
+                os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
+            )
+            env["AAAH_NO_DAEMON"] = "1"
+            env["PATH"] = ""
+            proc = subprocess.run(
+                [sys.executable, "-m", "aaah.cli", "--init", "golang", "--no-verify"],
+                cwd=str(cwd),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("## Missing Go tools", proc.stdout)
+            self.assertIn("golang.org/x/tools/gopls@latest", proc.stdout)
+            self.assertIn("golang.org/x/tools/cmd/goimports@latest", proc.stdout)
+            self.assertIn("rsc.io/rf@latest", proc.stdout)
+
+    def test_init_golang_missing_tools_prompts_on_tty(self) -> None:
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+
+        from aaah.cli import _check_golang_tools
+
+        def fake_which(name: str) -> str | None:
+            return f"/usr/bin/{name}" if name in ("go", "gofmt") else None
+
+        calls: list[list[str]] = []
+
+        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        buf = io.StringIO()
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, {"GOBIN": tmp}, clear=False),
+            patch("shutil.which", side_effect=fake_which),
+            patch("aaah.cli.sys.stdin.isatty", return_value=True),
+            patch("builtins.input", return_value="y"),
+            patch("subprocess.run", side_effect=fake_run),
+            redirect_stdout(buf),
+            patch.object(buf, "isatty", return_value=True),
+        ):
+            _check_golang_tools()
+        self.assertEqual(
+            calls,
+            [
+                ["go", "install", "golang.org/x/tools/gopls@latest"],
+                ["go", "install", "golang.org/x/tools/cmd/goimports@latest"],
+                ["go", "install", "rsc.io/rf@latest"],
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

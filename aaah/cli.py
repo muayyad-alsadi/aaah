@@ -222,6 +222,79 @@ def _run_undo_cmd(argv: list[str]) -> int:
     return 0
 
 
+_GO_INSTALL_TOOLS: tuple[tuple[str, str], ...] = (
+    ("gopls", "golang.org/x/tools/gopls@latest"),
+    ("goimports", "golang.org/x/tools/cmd/goimports@latest"),
+    ("rf", "rsc.io/rf@latest"),
+)
+
+
+def _check_golang_tools() -> None:
+    """Check Go tooling after --init golang; prompt on TTY or print Markdown."""
+    import shutil
+    import subprocess
+
+    missing_base = [name for name in ("go", "gofmt") if not shutil.which(name)]
+    missing_tools = [
+        (name, pkg) for name, pkg in _GO_INSTALL_TOOLS if not shutil.which(name)
+    ]
+    if not missing_base and not missing_tools:
+        return
+    gobin = os.environ.get("GOBIN") or str(Path.home() / ".local" / "bin")
+    cmds = [f'GOBIN="${{GOBIN:-$HOME/.local/bin}}" go install {pkg}' for _, pkg in missing_tools]
+    all_missing = [*missing_base, *(name for name, _ in missing_tools)]
+
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        print(f"\nMissing Go tools for aaah: {', '.join(all_missing)}")
+        if "go" in missing_base:
+            print("Install Go first (go + gofmt), then run:")
+            for cmd in cmds:
+                print(f"  {cmd}")
+            return
+        for cmd in cmds:
+            print(f"  {cmd}")
+        try:
+            answer = input(f"Install missing Go tools into {gobin} now? [y/N] ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
+        if answer not in ("y", "yes"):
+            return
+        Path(gobin).mkdir(parents=True, exist_ok=True)
+        install_env = {**os.environ, "GOBIN": gobin}
+        for name, pkg in missing_tools:
+            print(f"Installing {name} ({pkg})...")
+            proc = subprocess.run(["go", "install", pkg], env=install_env, check=False)
+            if proc.returncode != 0:
+                print(f"aaah: failed to install {name} (exit {proc.returncode})", file=sys.stderr)
+        path_entries = os.environ.get("PATH", "").split(os.pathsep)
+        if gobin not in path_entries:
+            print(f"Add {gobin} to your PATH so aaah can find the installed tools.")
+        return
+
+    lines = [
+        "",
+        "## Missing Go tools",
+        "",
+        f"Missing on `PATH`: {', '.join(f'`{name}`' for name in all_missing)}.",
+        "",
+    ]
+    if "go" in missing_base:
+        lines.append("Install Go (`go` and `gofmt`) first, then run:")
+    else:
+        lines.append("Run:")
+    if cmds:
+        lines.extend(["", "```bash", *cmds, "```"])
+    print("\n".join(lines))
+
+
+def _maybe_check_init_tools(argv: list[str]) -> None:
+    """Run post-init tool checks in the client process (so TTY detection works)."""
+    opts, _ = _split_aaah_flags(list(argv))
+    if opts["init_mode"] and _detect_lang(opts["init_lang"]) == "golang":
+        _check_golang_tools()
+
+
 def _detect_lang(explicit: str | None) -> str:
     """Resolve explicit language name or auto-detect from cwd."""
     if explicit is not None:
@@ -1037,12 +1110,17 @@ def entry() -> None:
         if rc is not None:
             if rc != 0:
                 raise SystemExit(rc)
+            _maybe_check_init_tools(argv)
             return
         spawn_daemon()
     bootstrap()
     from aaah.aaah_workarounds import fast_exit
 
-    fast_exit(lambda args: main(args, stdin_bytes=stdin_bytes), argv)
+    def _run_and_check(args: list[str]) -> None:
+        main(args, stdin_bytes=stdin_bytes)
+        _maybe_check_init_tools(args)
+
+    fast_exit(_run_and_check, argv)
 
 
 if __name__ == "__main__":
