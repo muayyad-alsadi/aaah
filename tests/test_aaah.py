@@ -1,4 +1,4 @@
-"""Tests for aaah v0.3.0: idempotent summary, non-happy expansion, auto-validate, --retry, undo."""
+"""Tests for the aaah contract: summary, expansion, validation, retry, undo."""
 
 from __future__ import annotations
 
