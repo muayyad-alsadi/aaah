@@ -1,13 +1,15 @@
 # `aaah` Reference (Python)
 
 `aaah` runs idempotent Ansible task lists for authoring code edits, creates,
-refactors, and deletes (`pip3 install aaah`). Run `aaah --roles` to list all
-bundled and project-local roles (`.agents/roles/`).
+refactors, and deletes (`pip3 install aaah`). Bundled roles and their vars are
+listed below; do not run `aaah --roles`.
 
 ## `aaah`-Specific Behavior
 
-- **Bare YAML or JSONL on stdin:** pipe `- ...` YAML tasks (`aaah <<'YML'`) or
-  one JSON object per line (`aaah <<'JSONL'` / `--jsonl`). Full playbooks also work.
+- **JSONL or bare YAML on stdin:** pipe one JSON object per line
+  (`aaah <<'JSONL'`), or `- ...` YAML tasks (`aaah <<'YML'`). Agents SHOULD
+  prefer JSONL: YAML block indent is the top failure. Full playbooks also work.
+- **One list per chore:** put every file change in one task list.
 - **Direct fast actions:** use `text_replace`, `copy`, `file`, `py_refactor`,
   and `py_restructure` directly (`include_role` also works). Prefer
   `text_replace` over `blockinfile` unless comment markers are wanted.
@@ -36,26 +38,15 @@ bundled and project-local roles (`.agents/roles/`).
 ### 1. Literal edits & file creation (`text_replace`, `copy`, `file`)
 
 ```bash
-aaah <<'YML'
-- copy:
-    dest: docs/page.html
-    content: "<title>{{ title }}</title>\n"
-- text_replace:
-    autofix: true
-    edits:
-      - path: pkg/cli.py
-        old_text: |2
-            return err
-        new_text: |2
-            return f"build: {err}"
-      - path: README.md
-        old_text: "## Draft\n"
-        new_text: ""
-- file:
-    path: old/notes.txt
-    state: absent
-YML
+aaah <<'JSONL'
+{"copy": {"dest": "docs/page.html", "content": "<title>{{ title }}</title>\n"}}
+{"text_replace": {"autofix": true, "edits": [{"path": "pkg/cli.py", "old_text": "    return err\n", "new_text": "    return f\"build: {err}\"\n"}, {"path": "README.md", "old_text": "## Draft\n", "new_text": ""}]}}
+{"file": {"path": "old/notes.txt", "state": "absent"}}
+JSONL
 ```
+
+JSON strings are literal: `\n` is a newline, `\"` is a quote, and `{{ }}` needs
+no `!unsafe`. That is why JSONL is the default for tasks that embed code.
 
 ### 2. Python AST refactors (`py_refactor`, `py_restructure`)
 
@@ -63,19 +54,20 @@ Symbols accept `func`, `Class`, `Class.method`, `func:var`, or
 `Class.method:var`.
 
 ```bash
-aaah <<'YML'
-- py_refactor: {op: rename, path: pkg/cli.py, symbol: 'run_build:out', to: out_path, docs: true}
-- py_refactor: {op: move, path: pkg/cli.py, symbol: find_jar, to: pkg/jars.py}
-- py_refactor: {op: signature, path: pkg/cli.py, symbol: run_build, params: {add: [{name: verbose, default: 'False'}], remove: [unused]}}
-- py_refactor: {op: extract, path: pkg/cli.py, lines: '40-55', to: sign_pkg}
-- py_refactor: {op: inline, path: pkg/cli.py, symbol: tiny_wrapper}
-- py_refactor: {op: imports, path: pkg/cli.py, to: expand_stars}
-- py_restructure: {pattern: 'legacy_add(${a}, ${b})', goal: '(${a} + ${b})', paths: [pkg/cli.py]}
-YML
+aaah <<'JSONL'
+{"py_refactor": {"op": "rename", "path": "pkg/cli.py", "symbol": "run_build:out", "to": "out_path", "docs": true}}
+{"py_refactor": {"op": "move", "path": "pkg/cli.py", "symbol": "find_jar", "to": "pkg/jars.py"}}
+{"py_refactor": {"op": "signature", "path": "pkg/cli.py", "symbol": "run_build", "params": {"add": [{"name": "verbose", "default": "False"}], "remove": ["unused"]}}}
+{"py_refactor": {"op": "extract", "path": "pkg/cli.py", "lines": "40-55", "to": "sign_pkg"}}
+{"py_refactor": {"op": "inline", "path": "pkg/cli.py", "symbol": "tiny_wrapper"}}
+{"py_refactor": {"op": "imports", "path": "pkg/cli.py", "to": "expand_stars"}}
+{"py_restructure": {"pattern": "legacy_add(${a}, ${b})", "goal": "(${a} + ${b})", "paths": ["pkg/cli.py"]}}
+JSONL
 ```
 
-### 3. Mixing Ansible variables with literal braces
+### 3. Literal braces with Ansible variables
 
-When using `-e` or task `vars`, wrap literal `{{ }}` in `!unsafe` or
-`{% raw %}...{% endraw %}`. Literal `replace` needs `{{ old | regex_escape }}`
-and doubled backslashes.
+In JSONL, `{{ }}` inside a JSON string stays literal; no `!unsafe` is needed.
+In YAML, wrap literal `{{ }}` in `!unsafe` or `{% raw %}...{% endraw %}` when
+`-e` or task `vars` are in scope. Literal `replace` needs
+`{{ old | regex_escape }}` and doubled backslashes.

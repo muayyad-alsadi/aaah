@@ -1,13 +1,15 @@
 # `aaah` Reference (Go)
 
 `aaah` runs idempotent Ansible task lists for authoring code edits, creates,
-refactors, and deletes (`pip3 install 'aaah[golang]'`; requires `go` and `gofmt`
-on `PATH`). Run `aaah --roles` to list all bundled and local roles (`.agents/roles/`).
+refactors, and deletes (`pip3 install 'aaah[golang]'`). Bundled roles and their
+vars are listed below; do not run `aaah --roles`.
 
 ## `aaah`-Specific Behavior
 
-- **Bare YAML or JSONL on stdin:** pipe `- ...` YAML tasks (`aaah <<'YML'`) or
-  one JSON object per line (`aaah <<'JSONL'` / `--jsonl`). Full playbooks also work.
+- **JSONL or bare YAML on stdin:** pipe one JSON object per line
+  (`aaah <<'JSONL'`), or `- ...` YAML tasks (`aaah <<'YML'`). Agents SHOULD
+  prefer JSONL: YAML block indent is the top failure. Full playbooks also work.
+- **One list per chore:** put every file change in one task list.
 - **Direct fast actions:** use `text_replace`, `copy`, `file`, `go_move`,
   `go_refactor`, and `go_restructure` directly (`include_role` also works).
   Prefer `text_replace` over `blockinfile` unless comment markers are wanted.
@@ -16,8 +18,8 @@ on `PATH`). Run `aaah --roles` to list all bundled and local roles (`.agents/rol
 - **Token-minimal output:** clean runs print one line (`changed N, ok N, skipped 0, failed 0`).
 - **Auto-validation & auto-mkdir:** `copy` creates missing parent directories and
   keeps literal `{{ }}` / `${{ }}` untouched unless Ansible vars are in scope.
-  Both `copy` and `text_replace` validate `.go` (`gofmt -e`), `.py`, `.json`,
-  `.yml`, `.xml`, `.svg`, and `.ini` before atomic write (`validate: false` to opt out).
+  Both `copy` and `text_replace` validate `.py`, `.go`, `.json`, `.yml`,
+  `.xml`, `.svg`, and `.ini` before atomic write (`validate: false` to opt out).
 - **External state & recovery:** failed stdin batches and `text_replace`/`copy`
   undo snapshots stay outside the repo (`aaah --retry [--from-failed]`, `aaah undo [--list]`).
 
@@ -25,8 +27,8 @@ on `PATH`). Run `aaah --roles` to list all bundled and local roles (`.agents/rol
 
 - `text_replace`: literal byte-for-byte edits; fails on 0 or 2+ matches.
   Vars: `edits`, `validate`?, `autofix`?, `atomic`?.
-- `go_move`: move one Go function or method across files (auto-creates `go_dest`
-  with source package and moves needed imports). Vars: `go_src`, `go_dest`, `go_func`.
+- `go_move`: move one Go function or method to another file, creating the
+  destination and fixing imports. Vars: `go_src`, `go_dest`, `go_func`.
 - `go_refactor`: module-wide Go AST refactor with `gopls` and `go fix`.
   Vars: `op`, `path`, `symbol`?, `to`?, `lines`?, `expr`?, `root`?.
 - `go_restructure`: rewrite Go code patterns with `gofmt -r` or `rsc.io/rf`.
@@ -37,24 +39,16 @@ on `PATH`). Run `aaah --roles` to list all bundled and local roles (`.agents/rol
 ### 1. Literal edits & file creation (`text_replace`, `copy`, `file`)
 
 ```bash
-aaah <<'YML'
-- copy:
-    dest: docs/status.html
-    content: "<title>{{ .Title }}</title>\n"
-- text_replace:
-    autofix: true
-    edits:
-      - path: cmd/app/main.go
-        old_text: "\treturn err\n"
-        new_text: "\treturn fmt.Errorf(\"open: %w\", err)\n"
-      - path: README.md
-        old_text: "## Draft\n"
-        new_text: ""
-- file:
-    path: old/notes.txt
-    state: absent
-YML
+aaah <<'JSONL'
+{"copy": {"dest": "docs/status.html", "content": "<title>{{ .Title }}</title>\n"}}
+{"text_replace": {"autofix": true, "edits": [{"path": "cmd/app/main.go", "old_text": "\treturn err\n", "new_text": "\treturn fmt.Errorf(\"open: %w\", err)\n"}, {"path": "README.md", "old_text": "## Draft\n", "new_text": ""}]}}
+{"file": {"path": "old/notes.txt", "state": "absent"}}
+JSONL
 ```
+
+JSON strings are literal: `\n` is a newline, `\t` is a tab, `\"` is a quote, and
+`{{ }}` needs no `!unsafe`. That is why JSONL is the default for tasks that
+embed Go code.
 
 ### 2. Go AST refactors (`go_move`, `go_refactor`, `go_restructure`)
 
@@ -62,18 +56,19 @@ Symbols accept `Func`, `Type`, `Type.Method`, `Type.Field`, `Func:var`, or
 `Type.Method:var`.
 
 ```bash
-aaah <<'YML'
-- go_move: {go_src: internal/local/file.go, go_dest: internal/local/file_linux.go, go_func: copyLoop}
-- go_refactor: {op: rename, path: internal/local/file.go, symbol: 'Tree.WriteAt', to: writeAt}
-- go_refactor: {op: extract, path: internal/local/file.go, lines: '40-55', to: openNoFollow}
-- go_refactor: {op: imports, path: internal/local/file.go}
-- go_refactor: {op: modernize, path: './internal/local'}
-- go_restructure: {pattern: 'interface{}', goal: any, paths: [internal/local]}
-YML
+aaah <<'JSONL'
+{"go_move": {"go_src": "internal/local/file.go", "go_dest": "internal/local/file_linux.go", "go_func": "copyLoop"}}
+{"go_refactor": {"op": "rename", "path": "internal/local/file.go", "symbol": "Tree.WriteAt", "to": "writeAt"}}
+{"go_refactor": {"op": "extract", "path": "internal/local/file.go", "lines": "40-55", "to": "openNoFollow"}}
+{"go_refactor": {"op": "imports", "path": "internal/local/file.go"}}
+{"go_refactor": {"op": "modernize", "path": "./internal/local"}}
+{"go_restructure": {"pattern": "interface{}", "goal": "any", "paths": ["internal/local"]}}
+JSONL
 ```
 
-### 3. Mixing Ansible variables with literal braces
+### 3. Literal braces with Ansible variables
 
-When using `-e` or task `vars`, wrap literal `{{ }}` in `!unsafe` or
-`{% raw %}...{% endraw %}`. Literal `replace` needs `{{ old | regex_escape }}`
-and doubled backslashes.
+In JSONL, `{{ }}` inside a JSON string stays literal; no `!unsafe` is needed.
+In YAML, wrap literal `{{ }}` in `!unsafe` or `{% raw %}...{% endraw %}` when
+`-e` or task `vars` are in scope. Literal `replace` needs
+`{{ old | regex_escape }}` and doubled backslashes.
