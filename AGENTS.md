@@ -74,9 +74,11 @@ just publish      # build, check, and upload to PyPI (requires consent)
     `py_restructure` directly as tasks in-process (`include_role` also works).
     Agents SHOULD prefer `text_replace` over `blockinfile` when comment
     markers are unwanted.
-  - Task vars: `py_refactor` (`op`, `path`, `symbol`?, `to`?, `lines`?,
-    `expr`?, `root`?), `py_restructure` (`pattern`, `goal`, `paths`?,
-    `root`?), `text_replace` (`edits`, `autofix`?, `replace_all`?).
+  - Agents SHOULD prefer Python AST tasks over rewriting files: `py_refactor`
+    (`op`: `rename`|`move`|`inline`|`signature`|`extract`|`imports`|`use_function`|`local_to_field`|`introduce_factory`;
+    `path`, `symbol`?, `to`?, `lines`?, `expr`?, `params`?, `root`?),
+    `py_restructure` (`pattern`, `goal`, `paths`?, `root`?), `text_replace`
+    (`edits`, `autofix`?, `replace_all`?).
   - Verifies idempotency automatically with `--check` (`--no-verify` to opt
     out). `copy` creates parent dirs and keeps literal `{{ }}`/`${{ }}`
     when no Ansible vars apply; both `copy` and `text_replace` validate
