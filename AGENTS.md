@@ -30,15 +30,16 @@ just publish      # build, check, and upload to PyPI (requires consent)
   external-state retry (`--retry`), `--init`, `--roles`, and `undo`.
 - `aaah/fast.py`: in-process `text_replace` engine (`replace_all`, autofix,
   auto-validation), closest-window diffs, and external undo ring.
-- `aaah/ap_hack.py`: Ansible import/startup cache.
+- `aaah/aaah_workarounds.py`: Ansible import/startup cache.
 - `aaah/action_plugins/`: in-process Ansible action plugins (`copy`,
   `text_replace`, `py_refactor`, `py_restructure`, `go_move`, `go_refactor`,
   `go_restructure`, `normal`).
 - `aaah/ansible_callback_plugins/`: compact Markdown callback (`agent_md`).
 - `aaah/roles/`: bundled core (`text_replace`), Python (`py_refactor`,
   `py_restructure`), and Go (`go_move`, `go_refactor`, `go_restructure`) roles.
-- `aaah/templates/<lang>/` & `docs/<lang>/`: target-project `AGENTS.md`
-  section and `docs/agents/ansible.md` guide (kept in sync by `test_cli_init.py`).
+- `docs/templates/<lang>/`: target-project `AGENTS.md` section and
+  `docs/agents/ansible.md` guide (bundled into `aaah/templates/<lang>/` at
+  wheel build time).
 
 ## Safety Rails
 
@@ -54,7 +55,8 @@ just publish      # build, check, and upload to PyPI (requires consent)
   scripts, shell redirection, or built-in edit tools for those changes.
 - Agents MUST put every file change of the chore in one task list. A task list
   can create, edit, move, and delete files, so agents MUST NOT split the chore
-  into several batches.
+  into several batches. Follow-ups after that are left to the agent's best
+  judgment.
 - Agents MUST inspect related files with one shell command, and MUST NOT issue
   one read call per file.
 - Agents MUST NOT write text before the first tool call or between tool calls.
@@ -105,7 +107,7 @@ Ansible syntax frontier models already know.
   Ansible (the agent already has bash). Keep `AGENTS.md` to the tiny `aaah`
   delta models were not trained on.
 - **One engine, idempotent by default:** Run real `ansible-core` (warmed by
-  `ap_hack.py`) with automatic `--check` verification (`--no-verify` to opt
+  `aaah_workarounds.py`) with automatic `--check` verification (`--no-verify` to opt
   out), auto-validation on `copy` and `text_replace`, and auto-unsafe literal
   edits. Never add custom untrained patch syntaxes or divergent YAML engines.
 - **Minimal tokens, cheap recovery:** Emit one BPE-friendly summary line

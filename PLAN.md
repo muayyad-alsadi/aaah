@@ -39,6 +39,6 @@ solves them inside `aaah`.
   Removed in v0.3.0.
 - **Dual pure-Python YAML executor bypassing Ansible:** Creates subtle
   behavior drift vs `ansible-core`. Removed in v0.3.0 in favor of a single
-  warm Ansible engine (`ap_hack.py`).
+  warm Ansible engine (`aaah_workarounds.py`).
 - **`=` signs in summary counters (`changed=0`):** Wastes BPE tokens compared
   to space-separated `changed 0, ok 4, skipped 0, failed 0`.

@@ -8,10 +8,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+_TEST_ENV: dict[str, str] = {}
 
 
 def _run(
@@ -21,7 +23,11 @@ def _run(
     env["PYTHONPATH"] = str(ROOT) + (
         os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
     )
-    env.setdefault("AAAH_NO_DAEMON", "1")
+    if "XDG_RUNTIME_DIR" in _TEST_ENV:
+        env["XDG_RUNTIME_DIR"] = _TEST_ENV["XDG_RUNTIME_DIR"]
+        env.pop("AAAH_NO_DAEMON", None)
+    else:
+        env.setdefault("AAAH_NO_DAEMON", "1")
     if env_extra:
         env.update(env_extra)
     return subprocess.run(
@@ -36,6 +42,47 @@ def _run(
 
 
 class TestAaahContract(unittest.TestCase):
+    _rdir: tempfile.TemporaryDirectory[str] | None = None
+    _daemon: subprocess.Popen[bytes] | None = None
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._rdir = tempfile.TemporaryDirectory(prefix="aaah-test-run-")
+        _TEST_ENV["XDG_RUNTIME_DIR"] = cls._rdir.name
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(ROOT) + (
+            os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
+        )
+        env["XDG_RUNTIME_DIR"] = cls._rdir.name
+        env["AAAH_DAEMON_IDLE"] = "60"
+        env.pop("AAAH_NO_DAEMON", None)
+        cls._daemon = subprocess.Popen(
+            [sys.executable, "-m", "aaah.daemon"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        sock_dir = Path(cls._rdir.name) / "aaah"
+        for _ in range(100):
+            if sock_dir.is_dir() and any(sock_dir.glob("worker-*.sock")):
+                break
+            time.sleep(0.05)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        _TEST_ENV.pop("XDG_RUNTIME_DIR", None)
+        if cls._daemon is not None:
+            cls._daemon.terminate()
+            try:
+                cls._daemon.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                cls._daemon.kill()
+                cls._daemon.wait()
+            cls._daemon = None
+        if cls._rdir is not None:
+            cls._rdir.cleanup()
+            cls._rdir = None
     def test_happy_run_is_one_bpe_friendly_idempotency_line(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cwd = Path(tmp)

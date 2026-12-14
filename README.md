@@ -118,12 +118,12 @@ aaah --retry --from-failed
 
 ## Target Project Docs
 
-Copy the matching files from `docs/<lang>/` into your target repository:
+Copy the matching files from `docs/templates/<lang>/` into your target repository:
 
 | Language | Put in `AGENTS.md` | Put in `docs/agents/ansible.md` |
 |---|---|---|
-| Python | [docs/python/agents-section.md](docs/python/agents-section.md) | [docs/python/ansible.md](docs/python/ansible.md) |
-| Go | [docs/golang/agents-section.md](docs/golang/agents-section.md) | [docs/golang/ansible.md](docs/golang/ansible.md) |
+| Python | [docs/templates/python/agents-section.md](docs/templates/python/agents-section.md) | [docs/templates/python/ansible.md](docs/templates/python/ansible.md) |
+| Go | [docs/templates/golang/agents-section.md](docs/templates/golang/agents-section.md) | [docs/templates/golang/ansible.md](docs/templates/golang/ansible.md) |
 
 ## Rationale & Plan
 

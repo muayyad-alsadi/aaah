@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=77"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
 
 [project]
 name = "aaah"
-version = "0.4.5"
+version = "0.4.6"
 description = "Ansible as a Harness: atomic edits, validation, and AST refactoring for AI coding agents"
 readme = "README.md"
 license = "MIT"
@@ -30,15 +30,29 @@ Homepage = "https://github.com/muayyad-alsadi/aaah"
 [project.scripts]
 aaah = "aaah.cli:entry"
 
-[tool.setuptools.packages.find]
-include = ["aaah*"]
-exclude = ["aaah.roles.*.tests*", "*__pycache__*"]
+[tool.hatch.build.targets.wheel]
+packages = ["aaah"]
+exclude = [
+    "aaah/roles/*/tests",
+    "**/__pycache__",
+    "**/*.pyc",
+]
 
-[tool.setuptools.package-data]
-"*" = ["*.cfg", "*.yml", "*.go", "*.py", "*.md"]
+[tool.hatch.build.targets.wheel.force-include]
+"docs/templates" = "aaah/templates"
 
-[tool.setuptools.exclude-package-data]
-"*" = ["*.pyc", "__pycache__/*"]
+[tool.hatch.build.targets.sdist]
+include = [
+    "/aaah",
+    "/docs/templates",
+    "/README.md",
+    "/LICENSE",
+    "/pyproject.toml",
+]
+exclude = [
+    "**/__pycache__",
+    "**/*.pyc",
+]
 
 [tool.ruff]
 target-version = "py310"
@@ -81,7 +95,7 @@ max-complexity = 20
 "tests/**" = ["S101", "S603", "ARG"]
 "aaah/cli.py" = ["T201", "S603", "S607", "C901", "A003"]
 "aaah/fast.py" = ["T201", "C901", "S603", "S607"]
-"aaah/ap_hack.py" = ["A002", "BLE001", "PERF203", "PTH", "S102", "S110", "S301", "S302", "SIM105", "T201", "UP031"]
+"aaah/aaah_workarounds.py" = ["A002", "BLE001", "PERF203", "PTH", "S102", "S110", "S301", "S302", "SIM105", "T201", "UP031"]
 "aaah/action_plugins/**" = ["BLE001", "PLW0603"]
 "aaah/ansible_callback_plugins/**" = ["ARG002", "B", "SIM", "T201", "PTH", "PERF", "BLE001", "C901", "RUF"]
 "aaah/roles/*/files/**" = ["T201", "S603", "S607", "PTH", "C901", "TRY", "RUF", "ARG", "SIM", "PERF", "ERA"]

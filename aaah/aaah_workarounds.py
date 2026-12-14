@@ -1,11 +1,11 @@
-"""ap_hack: make Ansible start fast, for ap.py.
+"""aaah_workarounds: make Ansible start fast, for aaah.
 
-Import it after bootstrap() in ap.py: it imports Ansible, so it needs
+Import it after bootstrap() in aaah.cli: it imports Ansible, so it needs
 ANSIBLE_CONFIG and a Python that can import Ansible. Take the Ansible
 names from here, not from ansible: then the patches are in place before
 Ansible is imported.
 
-A bare ap.py run takes about 0.8 s, not 1.3 s. Imports of Ansible take
+A bare aaah run takes about 0.8 s, not 1.3 s. Imports of Ansible take
 most of the time, and nothing here can skip them. It skips these costs:
 
 - YAML that Ansible parses on each run (its config, routing table, and
@@ -17,12 +17,12 @@ most of the time, and nothing here can skip them. It skips these costs:
   of each config setting. The compiled code is kept in the same cache,
   but only while Ansible is imported: the text of a play is never kept.
 - Ansible asks the package metadata for the Jinja version at import;
-  ap_hack gives jinja2.__version__ instead.
+  aaah_workarounds gives jinja2.__version__ instead.
 - The garbage collector is off while Ansible is imported.
-- Imports of Ansible run `ip link` and `ldconfig -p`; ap_hack gives the
-  answers without them.
-- At the end, ap_hack runs the atexit hooks, then exits at once. Python
-  does not free each object first.
+- Imports of Ansible run `ip link` and `ldconfig -p`; aaah_workarounds gives
+  the answers without them.
+- At the end, aaah_workarounds runs the atexit hooks, then exits at once.
+  Python does not free each object first.
 """
 
 import gc

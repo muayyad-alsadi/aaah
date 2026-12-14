@@ -45,11 +45,18 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from aaah import __version__
+from aaah import get_version
 
 HERE = Path(__file__).resolve().parent
-TEMPLATES = HERE / "templates"
 LANG_ALIASES = {"py": "python", "python": "python", "go": "golang", "golang": "golang"}
+
+
+def _templates_dir() -> Path:
+    """Return the templates directory (wheel-bundled or repo docs/templates)."""
+    for candidate in (HERE / "templates", HERE.parent / "docs" / "templates"):
+        if candidate.is_dir():
+            return candidate
+    sys.exit("aaah: templates directory not found")
 
 
 def _configure_env() -> None:
@@ -230,7 +237,7 @@ def _detect_lang(explicit: str | None) -> str:
 
 def _build_init_tasks(lang: str) -> str:
     """Build an Ansible playbook that wires AGENTS.md and docs/agents/ansible.md."""
-    tpl_dir = TEMPLATES / lang
+    tpl_dir = _templates_dir() / lang
     ansible_doc = tpl_dir / "ansible.md"
     agents_sec = tpl_dir / "agents-section.md"
     if not ansible_doc.is_file() or not agents_sec.is_file():
@@ -720,7 +727,7 @@ def _dispatch_early(argv: list[str]) -> int | None:
     if not argv:
         return None
     if argv == ["--version"]:
-        print(f"aaah {__version__}")
+        print(f"aaah {get_version()}")
         return 0
     if argv == ["--roles"]:
         return _list_roles()
@@ -742,7 +749,7 @@ def main(argv: list[str], *, stdin_bytes: bytes | None = None) -> None:
         return
 
     bootstrap()
-    from aaah.ap_hack import (
+    from aaah.aaah_workarounds import (
         DataLoader,
         Playbook,
         PlaybookCLI,
@@ -1020,8 +1027,10 @@ def entry() -> None:
         and "-h" not in argv
         and "--help" not in argv
     ):
-        from aaah.daemon import spawn_daemon, try_run_via_daemon
+        from aaah.daemon import spawn_daemon, stop_stale_daemon, try_run_via_daemon
 
+        if "--init" in argv:
+            stop_stale_daemon()
         if needs_stdin:
             stdin_bytes = sys.stdin.buffer.read()
         rc = try_run_via_daemon(argv, stdin_bytes)
@@ -1031,7 +1040,7 @@ def entry() -> None:
             return
         spawn_daemon()
     bootstrap()
-    from aaah.ap_hack import fast_exit
+    from aaah.aaah_workarounds import fast_exit
 
     fast_exit(lambda args: main(args, stdin_bytes=stdin_bytes), argv)
 

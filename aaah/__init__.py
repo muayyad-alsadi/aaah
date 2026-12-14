@@ -2,10 +2,21 @@
 
 from __future__ import annotations
 
-from importlib.metadata import PackageNotFoundError, version
 
 # The version lives in pyproject.toml. Never duplicate it here.
-try:
-    __version__ = version("aaah")
-except PackageNotFoundError:  # running from a source tree without install
-    __version__ = "0.0.0"
+def get_version() -> str:
+    """Return the package version lazily without eager importlib.metadata cost."""
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version("aaah")
+    except PackageNotFoundError:  # running from a source tree without install
+        return "0.0.0"
+
+
+def __getattr__(name: str) -> str:
+    if name == "__version__":
+        val = get_version()
+        globals()["__version__"] = val
+        return val
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

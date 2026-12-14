@@ -19,6 +19,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from aaah import get_version
+
 HERE = Path(__file__).resolve().parent
 DEFAULT_IDLE_SECONDS = 300.0
 MAX_FRAME_BYTES = 16 * 1024 * 1024
@@ -48,8 +50,31 @@ def socket_path() -> Path:
     return _runtime_dir() / f"worker-{key}.sock"
 
 
+def _watch_paths() -> list[Path]:
+    """Return package and template directories whose changes invalidate the daemon."""
+    paths = [
+        HERE,
+        HERE / "action_plugins",
+        HERE / "ansible_callback_plugins",
+    ]
+    for tpl_root in (HERE / "templates", HERE.parent / "docs" / "templates"):
+        if tpl_root.is_dir():
+            paths.append(tpl_root)
+            paths.extend(p for p in tpl_root.iterdir() if p.is_dir())
+    return paths
+
+
+def _open_inotify_watcher() -> int | None:
+    """Load Linux-only inotify helper when on Linux; return None elsewhere."""
+    if sys.platform != "linux":
+        return None
+    from aaah._inotify_linux import open_watcher
+
+    return open_watcher(_watch_paths())
+
+
 def _version_stamp() -> int:
-    """Return newest mtime_ns across aaah Python modules (~0.2ms)."""
+    """Return newest mtime_ns across aaah Python modules and templates (~0.2ms)."""
     newest = 0
     for pattern in ("*.py", "action_plugins/*.py", "ansible_callback_plugins/*.py"):
         for p in HERE.glob(pattern):
@@ -57,7 +82,55 @@ def _version_stamp() -> int:
                 st = p.stat()
                 if st.st_mtime_ns > newest:
                     newest = st.st_mtime_ns
+    for tpl_root in (HERE / "templates", HERE.parent / "docs" / "templates"):
+        if tpl_root.is_dir():
+            for p in tpl_root.rglob("*.md"):
+                with _ignore_oserror():
+                    st = p.stat()
+                    if st.st_mtime_ns > newest:
+                        newest = st.st_mtime_ns
     return newest
+
+
+def stop_stale_daemon() -> bool:
+    """Kill a running aaah.daemon if its code or version is older than ours."""
+    sock_file = socket_path()
+    if not sock_file.exists():
+        return False
+    stamp = _version_stamp()
+    ver = get_version()
+    resp: dict[str, Any] | None = None
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(0.5)
+            client.connect(str(sock_file))
+            _send_msg(
+                client,
+                {"cmd": "check", "stamp": stamp, "version": ver},
+            )
+            resp = _recv_msg(client)
+    except (OSError, json.JSONDecodeError, ValueError):
+        sock_file.unlink(missing_ok=True)
+        return False
+    if (
+        resp
+        and resp.get("ok") is True
+        and resp.get("stamp") == stamp
+        and resp.get("version") == ver
+    ):
+        return False
+    if not (resp and resp.get("stale")):
+        with _ignore_oserror(), socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(0.3)
+            client.connect(str(sock_file))
+            _send_msg(client, {"stamp": -1})
+            _recv_msg(client)
+    lock_file = sock_file.with_suffix(".lock")
+    with _ignore_oserror():
+        pid_text = lock_file.read_text(encoding="utf-8").strip()
+        if pid_text.isdigit():
+            os.kill(int(pid_text), signal.SIGTERM)
+    return True
 
 
 def _send_msg(sock: socket.socket, obj: dict[str, Any]) -> None:
@@ -168,7 +241,7 @@ def _preload() -> Any:
         "ansible.plugins.connection.local",
         "ansible.plugins.shell.sh",
         "ansible.plugins.strategy.linear",
-        "aaah.ap_hack",
+        "aaah.aaah_workarounds",
         "aaah.fast",
     ):
         importlib.import_module(mod_name)
@@ -258,9 +331,16 @@ def serve() -> int:
         except OSError:
             return 0
 
+        lock_handle.seek(0)
+        lock_handle.truncate()
+        lock_handle.write(f"{os.getpid()}\n")
+        lock_handle.flush()
+
         signal.signal(signal.SIGPIPE, signal.SIG_IGN)
         cli_mod = _preload()
         stamp = _version_stamp()
+        ver = get_version()
+        watch_fd = _open_inotify_watcher()
 
         sock_file.unlink(missing_ok=True)
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -272,8 +352,11 @@ def serve() -> int:
         try:
             while True:
                 _reap_children()
-                ready, _, _ = select.select([server], [], [], idle)
-                if not ready:
+                read_fds: list[Any] = [server]
+                if watch_fd is not None:
+                    read_fds.append(watch_fd)
+                ready, _, _ = select.select(read_fds, [], [], idle)
+                if not ready or (watch_fd is not None and watch_fd in ready):
                     break
                 conn, _ = server.accept()
                 try:
@@ -285,14 +368,27 @@ def serve() -> int:
                     conn.close()
                     continue
                 req_stamp = int(req.get("stamp") or 0)
-                if req_stamp != stamp or _version_stamp() != stamp:
+                req_ver = req.get("version")
+                stale = (
+                    req_stamp != stamp
+                    or _version_stamp() != stamp
+                    or (isinstance(req_ver, str) and req_ver != ver)
+                )
+                if stale:
                     with _ignore_oserror():
                         _send_msg(conn, {"stale": True})
                     conn.close()
                     break
+                if req.get("cmd") == "check":
+                    with _ignore_oserror():
+                        _send_msg(conn, {"ok": True, "stamp": stamp, "version": ver})
+                    conn.close()
+                    continue
                 pid = os.fork()
                 if pid == 0:
                     server.close()
+                    if watch_fd is not None:
+                        os.close(watch_fd)
                     try:
                         _handle_request(conn, req, cli_mod)
                     finally:
@@ -302,6 +398,8 @@ def serve() -> int:
                 conn.close()
         finally:
             _reap_children()
+            if watch_fd is not None:
+                os.close(watch_fd)
             server.close()
             sock_file.unlink(missing_ok=True)
     return 0
