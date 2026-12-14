@@ -1,7 +1,7 @@
 - Agents MUST author file creates, edits, refactors, and deletes through
-  `aaah <<'YML'` (`pip3 install aaah`) in one planned, idempotent Ansible task
-  list. Agents MUST NOT use ad-hoc inline scripts, shell redirection, or
-  built-in edit tools for those changes.
+  `aaah <<'JSONL'` (one JSON task per line; `pip3 install aaah`) in one
+  planned, idempotent Ansible task list. Agents MUST NOT use ad-hoc inline
+  scripts, shell redirection, or built-in edit tools for those changes.
 - Agents MUST put every file change of the chore in one task list. A task list
   can create, edit, move, and delete files, so agents MUST NOT split the chore
   into several batches.
@@ -14,9 +14,8 @@
   section is complete.
 - Agents SHOULD log any failure departure in `docs/agents/failure-acks.md`.
 - **How `aaah` differs from `ansible-playbook`:**
-  - Accepts bare YAML (`- ...`) or JSONL (`{...}` per line) on stdin. Agents
-    SHOULD use JSONL when a task embeds indented code; YAML block indent is
-    the top failure.
+  - Accepts JSONL (`{...}` per line) or bare YAML (`- ...`) on stdin. Agents
+    SHOULD prefer JSONL; YAML block indent is the top failure.
   - Runs `text_replace`, `copy`, `file`, `py_refactor`, and
     `py_restructure` directly as tasks in-process (`include_role` also works).
     Agents SHOULD prefer `text_replace` over `blockinfile` when comment
