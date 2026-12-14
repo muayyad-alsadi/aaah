@@ -45,6 +45,7 @@ just publish      # build, check, and upload to PyPI (requires consent)
 - Do NOT publish to PyPI (`just publish`) or push to a remote without explicit
   user consent.
 - Keep `aaah` Python-default (core + `rope`) and Go optional (`[golang]`).
+
 ## Agent Tooling (aaah)
 
 - Agents MUST author file creates, edits, refactors, and deletes through
