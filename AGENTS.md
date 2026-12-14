@@ -25,13 +25,15 @@ just publish      # build, check, and upload to PyPI (requires consent)
 
 ## Package Layout
 
-- `aaah/cli.py`: CLI entry point (`aaah`), single Ansible engine, automatic
-  `--check` verification (`--no-verify`), `.aaah/last.yml` retry (`--retry`),
-  `--init`, `--roles`, and `undo`.
-- `aaah/fast.py`: in-process `text_replace` engine, auto-validation, autofix,
-  closest-window diffs, and `.aaah/undo/` ring.
+- `aaah/cli.py`: CLI entry point (`aaah`), single Ansible engine, JSONL + named
+  raw blocks (`<<< @name`), automatic `--check` verification (`--no-verify`),
+  external-state retry (`--retry`), `--init`, `--roles`, and `undo`.
+- `aaah/fast.py`: in-process `text_replace` engine (`replace_all`, autofix,
+  auto-validation), closest-window diffs, and external undo ring.
 - `aaah/ap_hack.py`: Ansible import/startup cache.
-- `aaah/action_plugins/`: in-process Ansible action plugins (`text_replace`).
+- `aaah/action_plugins/`: in-process Ansible action plugins (`copy`,
+  `text_replace`, `py_refactor`, `py_restructure`, `go_move`, `go_refactor`,
+  `go_restructure`, `normal`).
 - `aaah/ansible_callback_plugins/`: compact Markdown callback (`agent_md`).
 - `aaah/roles/`: bundled core (`text_replace`), Python (`py_refactor`,
   `py_restructure`), and Go (`go_move`, `go_refactor`, `go_restructure`) roles.
@@ -61,16 +63,17 @@ just publish      # build, check, and upload to PyPI (requires consent)
   section is complete.
 - Agents SHOULD log any failure departure in `docs/agents/failure-acks.md`.
 - **How `aaah` differs from `ansible-playbook`:**
-  - Accepts JSONL (`{...}` per line) or bare YAML (`- ...`) on stdin. Agents
-    SHOULD prefer JSONL; YAML block indent is the top failure.
+  - Accepts JSONL (`{...}` per line), named raw blocks (`<<< @name` …
+    `>>> @name` bound to any key via `"@key": "name"`), or bare YAML
+    (`- ...`) on stdin. Agents SHOULD prefer JSONL (one short task per file;
+    use `<<< @name` for multi-line or quote-heavy text).
   - Runs `text_replace`, `copy`, `file`, `py_refactor`, and
     `py_restructure` directly as tasks in-process (`include_role` also works).
     Agents SHOULD prefer `text_replace` over `blockinfile` when comment
     markers are unwanted.
-  - Role vars: `py_refactor` (`op`, `path`, `symbol`?, `to`?, `lines`?,
+  - Task vars: `py_refactor` (`op`, `path`, `symbol`?, `to`?, `lines`?,
     `expr`?, `root`?), `py_restructure` (`pattern`, `goal`, `paths`?,
-    `root`?), `text_replace` (`edits`, `autofix`?). Agents MUST call
-    `- include_role: {name: py_refactor}` with `vars:`.
+    `root`?), `text_replace` (`edits`, `autofix`?, `replace_all`?).
   - Verifies idempotency automatically with `--check` (`--no-verify` to opt
     out). `copy` creates parent dirs and keeps literal `{{ }}`/`${{ }}`
     when no Ansible vars apply; both `copy` and `text_replace` validate
@@ -107,4 +110,4 @@ Ansible syntax frontier models already know.
 - **Minimal tokens, cheap recovery:** Emit one BPE-friendly summary line
   (`changed N, ok N, skipped 0, failed 0`) on happy runs, expand full logs on
   any issue, commit `text_replace` per file, print closest-window diffs, and
-  resume failed batches via `.aaah/last.yml` (`aaah --retry --from-failed`).
+  resume failed batches via external state (`aaah --retry --from-failed`).

@@ -31,6 +31,7 @@ class ActionModule(ActionBase):
                 atomic=atomic,
                 show_diff=show_diff,
                 default_path=args.get("path"),
+                replace_all=bool(args.get("replace_all", False)),
             )
         except Exception as exc:
             return {"failed": True, "msg": str(exc)}

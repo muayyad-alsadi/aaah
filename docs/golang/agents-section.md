@@ -14,17 +14,18 @@
   section is complete.
 - Agents SHOULD log any failure departure in `docs/agents/failure-acks.md`.
 - **How `aaah` differs from `ansible-playbook`:**
-  - Accepts JSONL (`{...}` per line) or bare YAML (`- ...`) on stdin. Agents
-    SHOULD prefer JSONL; YAML block indent is the top failure.
+  - Accepts JSONL (`{...}` per line), named raw blocks (`<<< @name` …
+    `>>> @name` bound to any key via `"@key": "name"`), or bare YAML
+    (`- ...`) on stdin. Agents SHOULD prefer JSONL (one short task per file;
+    use `<<< @name` for multi-line or quote-heavy text).
   - Runs `text_replace`, `copy`, `file`, `go_move`, `go_refactor`, and
     `go_restructure` directly as tasks in-process (`include_role` also works).
     Agents SHOULD prefer `text_replace` over `blockinfile` when comment
     markers are unwanted.
-  - Role vars: `go_move` (`go_src`, `go_dest`, `go_func`), `go_refactor`
+  - Task vars: `go_move` (`go_src`, `go_dest`, `go_func`), `go_refactor`
     (`op`, `path`, `symbol`?, `to`?, `lines`?, `expr`?, `root`?),
     `go_restructure` (`pattern`+`goal`, or `script`; `paths`?, `root`?),
-    `text_replace` (`edits`, `autofix`?). Agents MUST call
-    `- include_role: {name: go_move}` with `vars:`.
+    `text_replace` (`edits`, `autofix`?, `replace_all`?).
   - Verifies idempotency automatically with `--check` (`--no-verify` to opt
     out). `copy` creates parent dirs and keeps literal `{{ }}`/`${{ }}`
     when no Ansible vars apply; both `copy` and `text_replace` validate

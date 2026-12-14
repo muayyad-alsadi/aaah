@@ -42,8 +42,11 @@ consistent CLI across harnesses:
 - **Token-minimal output (`agent_md`):** one explicit summary line
   (`changed N, ok N, skipped 0, failed 0`) on clean runs; full task log
   only on errors, skips, diffs, or warnings.
-- **Cheap retry on failure:** failed batches save to `.aaah/last.yml`
-  (`aaah --retry --from-failed`), and `aaah undo` reverts the last edit.
+- **Named raw blocks (`<<< @name` … `>>> @name`):** embed multi-line or
+  quote-heavy payloads without JSON escaping, bound to any key via
+  `"@key": "name"`.
+- **Cheap retry on failure:** failed batches and undo snapshots stay in
+  external state (`aaah --retry --from-failed`, `aaah undo`).
 - Save round trips and tokens.
 
 It's important because blind edits will bite you after 20 minutes of CI unittests! While with this tool, the agent would know directly it missed up.
@@ -109,7 +112,7 @@ aaah <<'YML'
 - file: {path: tmp/old.txt, state: absent}
 YML
 
-# Fix a failed batch in .aaah/last.yml and resume from the failed task
+# Resume a failed batch from the failed task
 aaah --retry --from-failed
 ```
 

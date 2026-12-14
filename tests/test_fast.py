@@ -459,6 +459,63 @@ class TestIndentRepair(unittest.TestCase):
                 )
 
 
+    def test_replace_all_and_idempotency(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "plan.md"
+            path.write_text("- [ ] one\n- [ ] two\n- [ ] three\n", encoding="utf-8")
+            edits = [{"path": str(path), "old_text": "- [ ] ", "new_text": "- [x] ", "replace_all": True}]
+            res1 = run_text_replace_batch(edits, mode="apply")
+            self.assertEqual(res1["changed"], 1)
+            self.assertEqual(path.read_text(encoding="utf-8"), "- [x] one\n- [x] two\n- [x] three\n")
+            res2 = run_text_replace_batch(edits, mode="check")
+            self.assertEqual(res2["changed"], 0)
+            with self.assertRaises(FastEditError):
+                run_text_replace_batch(
+                    [{"path": str(path), "old_text": "missing", "new_text": "never_there", "replace_all": True}]
+                )
+            with self.assertRaises(FastEditError):
+                run_text_replace_batch(
+                    [{"path": str(path), "old_text": "- [x] ", "new_text": "- [ ] ", "replace_all": "yes"}]
+                )
+
+
+    def test_parse_jsonl_named_raw_blocks(self) -> None:
+        from aaah.cli import _parse_jsonl
+
+        src = (
+            "<<< @shim\n"
+            'public class A { String q = "\\""; }\n'
+            ">>> @shim\n"
+            "<<< @old\n"
+            "    return err\n"
+            ">>> @old\n"
+            "<<< @new\n"
+            '    return f"fail: {err}"\n'
+            ">>> @new\n"
+            '{"copy": {"dest": "A.java", "@content": "shim"}}\n'
+            '{"text_replace": {"edits": [{"path": "a.py", "@old_text": "@old", "@new_text": "new"}]}}\n'
+            '{"blockinfile": {"path": "cfg.ini", "@block": "new"}}\n'
+        )
+        tasks = _parse_jsonl(src)
+        self.assertEqual(tasks[0]["copy"]["content"], 'public class A { String q = "\\""; }\n')
+        edit = tasks[1]["text_replace"]["edits"][0]
+        self.assertEqual(edit["old_text"], "    return err\n")
+        self.assertEqual(edit["new_text"], '    return f"fail: {err}"\n')
+        self.assertEqual(tasks[2]["blockinfile"]["block"], '    return f"fail: {err}"\n')
+        with self.assertRaises(SystemExit) as cm_unclosed:
+            _parse_jsonl("<<< @a\nhello\n")
+        self.assertIn("unclosed block @a", str(cm_unclosed.exception))
+        with self.assertRaises(SystemExit) as cm_unknown:
+            _parse_jsonl('{"copy": {"dest": "a", "@content": "nope"}}\n')
+        self.assertIn("unknown block ref @nope", str(cm_unknown.exception))
+        with self.assertRaises(SystemExit) as cm_dup:
+            _parse_jsonl("<<< @a\nx\n>>> @a\n<<< @a\ny\n>>> @a\n")
+        self.assertIn("duplicate block @a", str(cm_dup.exception))
+        with self.assertRaises(SystemExit) as cm_both:
+            _parse_jsonl('<<< @a\nx\n>>> @a\n{"copy": {"dest": "f", "content": "x", "@content": "a"}}\n')
+        self.assertIn("cannot set both content and @content", str(cm_both.exception))
+
+
 if __name__ == "__main__":
 
     unittest.main()

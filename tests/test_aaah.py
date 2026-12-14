@@ -333,5 +333,67 @@ class TestAaahContract(unittest.TestCase):
             self.assertEqual(src.read_text(encoding="utf-8"), "import os\n\nx = os.getcwd()\n")
 
 
+    def test_invalid_jsonl_prints_parse_error_with_context(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            bad = (
+                json.dumps({"copy": {"dest": "a.txt", "content": "ok\n"}})
+                + "\n"
+                + '{"text_replace": {"edits": [{"path": "a.txt", "old_text": "ok", "new_text": "no"}}\n'
+            )
+            p = _run([], cwd, stdin=bad)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("invalid JSONL on line 2", p.stderr)
+            self.assertIn("near:", p.stderr)
+            p_retry = _run(["--retry"], cwd)
+            self.assertNotEqual(p_retry.returncode, 0)
+            self.assertIn("invalid JSONL on line 2", p_retry.stderr)
+
+    def test_text_replace_replace_all_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            plan = cwd / "plan.md"
+            plan.write_text("- [ ] a\n- [ ] b\n", encoding="utf-8")
+            jsonl = json.dumps(
+                {
+                    "text_replace": {
+                        "edits": [
+                            {
+                                "path": "plan.md",
+                                "old_text": "- [ ] ",
+                                "new_text": "- [x] ",
+                                "replace_all": True,
+                            }
+                        ]
+                    }
+                }
+            ) + "\n"
+            p = _run([], cwd, stdin=jsonl)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertEqual(plan.read_text(encoding="utf-8"), "- [x] a\n- [x] b\n")
+
+
+    def test_named_raw_blocks_cli_and_verify(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            target = cwd / "mod.py"
+            target.write_text("def f():\n    return 1\n", encoding="utf-8")
+            batch = (
+                "<<< @shim\n"
+                'public class S { String s = "\\""; }\n'
+                ">>> @shim\n"
+                "<<< @body\n"
+                '    return "ok"\n'
+                ">>> @body\n"
+                '{"copy": {"dest": "S.java", "@content": "shim"}}\n'
+                + json.dumps({"text_replace": {"edits": [{"path": "mod.py", "old_text": "    return 1\n", "@new_text": "body"}]}})
+                + "\n"
+            )
+            p = _run([], cwd, stdin=batch)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertEqual((cwd / "S.java").read_text(encoding="utf-8"), 'public class S { String s = "\\""; }\n')
+            self.assertEqual(target.read_text(encoding="utf-8"), 'def f():\n    return "ok"\n')
+
+
 if __name__ == "__main__":
     unittest.main()

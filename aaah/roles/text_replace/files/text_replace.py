@@ -54,7 +54,9 @@ def _write_atomic(path: Path, data: bytes, validate: str | None = None, raw_path
             tmp_path.unlink()
 
 
-def _load_edit_bytes(edit: dict[str, Any]) -> tuple[str, bytes, bytes, str, str | None]:
+def _load_edit_bytes(
+    edit: dict[str, Any],
+) -> tuple[str, bytes, bytes, str, str | None, bool]:
     raw_path = edit.get("path")
     if not isinstance(raw_path, str) or not raw_path:
         raise TextReplaceError("text_replace: each edit requires a non-empty 'path'")
@@ -75,7 +77,10 @@ def _load_edit_bytes(edit: dict[str, Any]) -> tuple[str, bytes, bytes, str, str 
     validate = edit.get("validate")
     if validate is not None and (not isinstance(validate, str) or not validate.strip()):
         raise TextReplaceError(f"{raw_path}: validate must be a non-empty string")
-    return raw_path, old, new, label, validate
+    replace_all = edit.get("replace_all", False)
+    if not isinstance(replace_all, bool):
+        raise TextReplaceError(f"{raw_path}: replace_all must be a bool")
+    return raw_path, old, new, label, validate, replace_all
 
 
 def _indent_hint(text: bytes, old: bytes) -> str:
@@ -107,7 +112,13 @@ def _indent_hint(text: bytes, old: bytes) -> str:
 
 
 def _apply_bytes(
-    raw_path: str, text: bytes, old: bytes, new: bytes, label: str
+    raw_path: str,
+    text: bytes,
+    old: bytes,
+    new: bytes,
+    label: str,
+    *,
+    replace_all: bool = False,
 ) -> tuple[bytes, bool]:
     if old == new:
         return text, False
@@ -118,8 +129,8 @@ def _apply_bytes(
     if done:
         return text, False
     count = text.count(old)
-    if count != 1:
-        hint = _indent_hint(text, old) if count == 0 else ""
+    if count == 0 or (count > 1 and not replace_all):
+        hint = _indent_hint(text, old) if count == 0 else " (or set replace_all: true)"
         raise TextReplaceError(
             f"{raw_path}: the old text ({label}) is there {count} times; "
             f"it must be there once{hint}"
@@ -140,7 +151,7 @@ def run_batch(
     changed_count = 0
 
     for edit in edits:
-        raw_path, old, new, label, edit_val = _load_edit_bytes(edit)
+        raw_path, old, new, label, edit_val, edit_all = _load_edit_bytes(edit)
         path = Path(raw_path).resolve()
         if path not in buffers:
             buffers[path] = path.read_bytes()
@@ -149,7 +160,9 @@ def run_batch(
             validators[path] = edit_val
         elif validate and path not in validators:
             validators[path] = validate
-        updated, did_change = _apply_bytes(raw_path, buffers[path], old, new, label)
+        updated, did_change = _apply_bytes(
+            raw_path, buffers[path], old, new, label, replace_all=edit_all
+        )
         if did_change:
             buffers[path] = updated
             dirty.add(path)

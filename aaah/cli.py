@@ -39,6 +39,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import signal
 import sys
 from pathlib import Path
@@ -603,20 +604,78 @@ def _parse_positive_int(raw: str, flag: str) -> int:
     return val
 
 
+_BLOCK_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+def _resolve_at_keys(node: Any, blocks: dict[str, str]) -> None:
+    if isinstance(node, list):
+        for child in node:
+            _resolve_at_keys(child, blocks)
+        return
+    if not isinstance(node, dict):
+        return
+    for key in list(node):
+        if isinstance(key, str) and key.startswith("@") and len(key) > 1:
+            target = key[1:]
+            if target in node:
+                sys.exit(f"aaah: cannot set both {target} and {key}")
+            raw_ref = node.pop(key)
+            if not isinstance(raw_ref, str):
+                sys.exit(f"aaah: unknown block ref @{raw_ref}")
+            ref = raw_ref[1:] if raw_ref.startswith("@") else raw_ref
+            if ref not in blocks:
+                sys.exit(f"aaah: unknown block ref @{ref}")
+            node[target] = blocks[ref]
+        else:
+            _resolve_at_keys(node[key], blocks)
+
+
 def _parse_jsonl(source: str) -> list[dict[str, Any]]:
-    """Parse newline-delimited JSON objects into a list of task/play dicts."""
+    """Parse newline-delimited JSON objects and optional <<< @name raw blocks."""
     items: list[dict[str, Any]] = []
-    for lineno, raw in enumerate(source.splitlines(), start=1):
+    blocks: dict[str, str] = {}
+    block_name: str | None = None
+    block_start = 0
+    block_buf: list[str] = []
+    for lineno, raw in enumerate(source.splitlines(keepends=True), start=1):
         stripped = raw.strip()
+        if block_name is not None:
+            if stripped == f">>> @{block_name}":
+                blocks[block_name] = "".join(block_buf)
+                block_name = None
+                block_buf = []
+            else:
+                block_buf.append(raw)
+            continue
         if not stripped:
+            continue
+        if stripped.startswith("<<< @"):
+            name = stripped[5:].strip()
+            if not _BLOCK_NAME_RE.match(name):
+                sys.exit(f"aaah: invalid block name on line {lineno}: {stripped!r}")
+            if name in blocks:
+                sys.exit(f"aaah: duplicate block @{name} on line {lineno}")
+            block_name = name
+            block_start = lineno
+            block_buf = []
             continue
         try:
             obj = json.loads(stripped)
         except json.JSONDecodeError as exc:
-            sys.exit(f"aaah: invalid JSONL on line {lineno}: {exc}")
+            lo = max(0, exc.pos - 40)
+            hi = min(len(stripped), exc.pos + 40)
+            prefix = "..." if lo > 0 else ""
+            suffix = "..." if hi < len(stripped) else ""
+            sys.exit(
+                f"aaah: invalid JSONL on line {lineno}: {exc}\n"
+                f"  near: {prefix}{stripped[lo:hi]}{suffix}"
+            )
         if not isinstance(obj, dict):
             sys.exit(f"aaah: invalid JSONL on line {lineno}: expected JSON object")
         items.append(obj)
+    if block_name is not None:
+        sys.exit(f"aaah: unclosed block @{block_name} (started on line {block_start})")
+    _resolve_at_keys(items, blocks)
     return items
 
 
@@ -701,7 +760,8 @@ def main(argv: list[str], *, stdin_bytes: bytes | None = None) -> None:
         virtual = str(Path.cwd() / "<stdin>")
         _STATE["source"] = source
         _STATE["virtual"] = virtual
-        use_jsonl = jsonl or source.lstrip().startswith("{")
+        lead = source.lstrip()
+        use_jsonl = jsonl or lead.startswith("{") or lead.startswith("<<< @")
         data = source.encode()
         orig_load: Any = Playbook.load
 
@@ -787,6 +847,9 @@ def main(argv: list[str], *, stdin_bytes: bytes | None = None) -> None:
         try:
             PlaybookCLI.cli_executor(["aaah", "-i", "localhost,", "-c", "local", *args])
         except SystemExit as exc:
+            if isinstance(exc.code, str) and exc.code:
+                print(exc.code, file=sys.stderr)
+                sys.stderr.flush()
             return exc.code if isinstance(exc.code, int) else 1
         return 0
 

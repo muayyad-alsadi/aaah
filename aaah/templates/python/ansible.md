@@ -6,9 +6,10 @@ listed below; do not run `aaah --roles`.
 
 ## `aaah`-Specific Behavior
 
-- **JSONL or bare YAML on stdin:** pipe one JSON object per line
-  (`aaah <<'JSONL'`), or `- ...` YAML tasks (`aaah <<'YML'`). Agents SHOULD
-  prefer JSONL: YAML block indent is the top failure. Full playbooks also work.
+- **JSONL, raw blocks, or bare YAML on stdin:** pipe one JSON object per line
+  (`aaah <<'JSONL'`), named raw blocks (`<<< @name` … `>>> @name` bound to any
+  key via `"@key": "name"`), or `- ...` YAML tasks (`aaah <<'YML'`).
+  Full playbooks also work.
 - **One list per chore:** put every file change in one task list.
 - **Direct fast actions:** use `text_replace`, `copy`, `file`, `py_refactor`,
   and `py_restructure` directly (`include_role` also works). Prefer
@@ -25,8 +26,8 @@ listed below; do not run `aaah --roles`.
 
 ## Bundled Roles
 
-- `text_replace`: literal byte-for-byte edits; fails on 0 or 2+ matches.
-  Vars: `edits`, `validate`?, `autofix`?, `atomic`?.
+- `text_replace`: literal byte-for-byte edits.
+  Vars: `edits`, `validate`?, `autofix`?, `atomic`?, `replace_all`?.
 - `py_refactor`: project-wide Python AST refactor with `rope` (`op: move`
   auto-creates missing target files/folders).
   Vars: `op`, `path`, `symbol`?, `to`?, `lines`?, `params`?, `docs`?, `root`?.

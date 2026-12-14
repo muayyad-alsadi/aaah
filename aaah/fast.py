@@ -474,8 +474,10 @@ def apply_undo(*, cwd: Path | None = None) -> list[str]:
 
 
 def _load_edit_bytes(
-    edit: dict[str, Any], default_path: str | None = None
-) -> tuple[str, bytes, bytes, str, str | bool | None]:
+    edit: dict[str, Any],
+    default_path: str | None = None,
+    default_replace_all: bool = False,
+) -> tuple[str, bytes, bytes, str, str | bool | None, bool]:
     raw_path = edit.get("path") or default_path
     if not isinstance(raw_path, str) or not raw_path:
         raise FastEditError(
@@ -501,7 +503,10 @@ def _load_edit_bytes(
         raise FastEditError(f"{raw_path}: validate must be a string or bool")
     if isinstance(validate, str) and not validate.strip():
         raise FastEditError(f"{raw_path}: validate must be a non-empty string")
-    return raw_path, old, new, label, validate
+    replace_all = edit.get("replace_all", default_replace_all)
+    if not isinstance(replace_all, bool):
+        raise FastEditError(f"{raw_path}: replace_all must be a bool")
+    return raw_path, old, new, label, validate, replace_all
 
 
 def _unescape_pair(old: bytes, new: bytes) -> tuple[bytes, bytes] | None:
@@ -520,7 +525,15 @@ def _unescape_pair(old: bytes, new: bytes) -> tuple[bytes, bytes] | None:
     return old2, new2
 
 
-def _apply_one(raw_path: str, text: bytes, old: bytes, new: bytes, label: str) -> tuple[bytes, bool]:
+def _apply_one(
+    raw_path: str,
+    text: bytes,
+    old: bytes,
+    new: bytes,
+    label: str,
+    *,
+    replace_all: bool = False,
+) -> tuple[bytes, bool]:
     if old == new:
         return text, False
     cand_old, cand_new = old, new
@@ -554,7 +567,7 @@ def _apply_one(raw_path: str, text: bytes, old: bytes, new: bytes, label: str) -
     if done:
         return text, False
     count = text.count(cand_old)
-    if count != 1:
+    if count == 0 or (count > 1 and not replace_all):
         hint = ""
         if count == 0:
             try:
@@ -571,6 +584,8 @@ def _apply_one(raw_path: str, text: bytes, old: bytes, new: bytes, label: str) -
                 hint = _indent_hint(text_str, old_str) or _closest_window_hint(
                     text_str, old_str
                 )
+        elif count > 1:
+            hint = " (or set replace_all: true)"
         raise FastEditError(
             f"{raw_path}: the old text ({label}) is there {count} times; "
             f"it must be there once{hint}"
@@ -587,6 +602,7 @@ def run_text_replace_batch(
     atomic: bool = False,
     show_diff: bool = False,
     default_path: str | None = None,
+    replace_all: bool = False,
 ) -> dict[str, Any]:
     """Run a batch of literal edits with per-file atomic commits by default.
 
@@ -598,14 +614,16 @@ def run_text_replace_batch(
         raise FastEditError("text_replace: invalid batch mode or edits list")
 
     order: list[Path] = []
-    by_file: dict[Path, list[tuple[int, str, bytes, bytes, str, str | bool | None]]] = {}
+    by_file: dict[Path, list[tuple[int, str, bytes, bytes, str, str | bool | None, bool]]] = {}
     for idx, edit in enumerate(edits, start=1):
-        raw_path, old, new, label, edit_val = _load_edit_bytes(edit, default_path)
+        raw_path, old, new, label, edit_val, edit_all = _load_edit_bytes(
+            edit, default_path, replace_all
+        )
         resolved = Path(raw_path).resolve()
         if resolved not in by_file:
             order.append(resolved)
             by_file[resolved] = []
-        by_file[resolved].append((idx, raw_path, old, new, label, edit_val))
+        by_file[resolved].append((idx, raw_path, old, new, label, edit_val, edit_all))
 
     changed_edits = 0
     committed_files: list[str] = []
@@ -621,11 +639,13 @@ def run_text_replace_batch(
         file_val: str | bool | None = validate
         file_changed = 0
         try:
-            for idx, rpath, old, new, label, edit_val in file_edits:
+            for idx, rpath, old, new, label, edit_val, edit_all in file_edits:
                 if edit_val is not None:
                     file_val = edit_val
                 try:
-                    buf, did = _apply_one(rpath, buf, old, new, label)
+                    buf, did = _apply_one(
+                        rpath, buf, old, new, label, replace_all=edit_all
+                    )
                 except FastEditError as exc:
                     raise FastEditError(f"edit #{idx}: {exc}") from exc
                 if did:
