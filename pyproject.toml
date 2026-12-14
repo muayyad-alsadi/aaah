@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aaah"
-version = "0.4.0"
+version = "0.4.1"
 description = "Ansible as a Harness: atomic edits, validation, and AST refactoring for AI coding agents"
 readme = "README.md"
 license = "MIT"
