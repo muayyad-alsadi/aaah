@@ -34,3 +34,12 @@
     updates imports cleanly.
   - Stores retry and undo state outside the repo (`aaah --retry
     [--from-failed]`, `aaah undo`) so `git status` stays clean.
+- Most used tasks, one batch:
+
+  ```bash
+  aaah <<'JSONL'
+  {"copy": {"dest": "docs/note.md", "content": "# Note\n"}}
+  {"text_replace": {"edits": [{"path": "cmd/app/main.go", "old_text": "\treturn err\n", "new_text": "\treturn fmt.Errorf(\"open: %w\", err)\n"}]}}
+  {"go_refactor": {"op": "rename", "path": "internal/local/file.go", "symbol": "Tree.WriteAt", "to": "writeAt"}}
+  JSONL
+  ```

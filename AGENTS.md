@@ -79,6 +79,15 @@ just publish      # build, check, and upload to PyPI (requires consent)
   - `py_refactor` (`op: move`) auto-creates missing destination files/folders.
   - Stores retry and undo state outside the repo (`aaah --retry
     [--from-failed]`, `aaah undo`) so `git status` stays clean.
+- Most used tasks, one batch:
+
+  ```bash
+  aaah <<'JSONL'
+  {"copy": {"dest": "docs/note.md", "content": "# Note\n"}}
+  {"text_replace": {"edits": [{"path": "pkg/cli.py", "old_text": "    return err\n", "new_text": "    return f\"build: {err}\"\n"}]}}
+  {"py_refactor": {"op": "rename", "path": "pkg/cli.py", "symbol": "run_build:out", "to": "out_path", "docs": true}}
+  JSONL
+  ```
 <!-- /aaah -->
 
 ## Design Objective
