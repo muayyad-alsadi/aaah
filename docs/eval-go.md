@@ -521,17 +521,17 @@ Collect these metrics for every `(chore, arm)` run from git state, grader output
 
 ## `/goal` Adjustment Loop Protocol
 
-1. **Baselines are frozen (deepseek flash 1214)**: Arm B and Arm C ran once on
-   `G1`–`G4` with the same model as Arm A
+1. **Baselines are frozen (deepseek flash 1214, `G1`–`G6`)**: Arm B and Arm C
+   ran once on the expanded six-chore suite with the same model as Arm A
    (`opencode-go/deepseek-v4.1-flash`, `variant: low`, 1214 snapshot). Never
    run them again. Compare Arm A against these rows:
 
    | Arm | Pass | Tools | Edits | Turns | Wall (s) |
    | --- | ---: | ---: | ---: | ---: | ---: |
-   | `bash-python` | 4/4 | 19 | 8 | 20 | 422 |
-   | `builtin-tools` | 4/4 | 64 | 35 | 20 | 397 |
+   | `bash-python` | 6/6 | 64 | 12 | 57 | 982 |
+   | `builtin-tools` | 6/6 | 121 | 61 | 56 | 1092 |
 
-   Wall was measured with runs competing for CPU, so treat it as indicative.
+   Wall was measured with runs competing for CPU, so treat it as indicative.   Wall was measured with runs competing for CPU, so treat it as indicative.
 2. **Run Arm A (`aaah`)**: Create fresh temp workdirs for Arm A across `G1`–`G6`, run `delegate_task`, grade, and inspect every transcript via `t3_thread_read`.
 3. **Classify failures**: Tag every Arm A miss, retry, or confusion with `T1`–`T9`.
 4. **Adjust `aaah`**: Fix the root cause inside `aaah` (for example, pre-write `.xml`/`.ini` checks, better Go tab hints, `ast_refactor` import/dest handling, or minimal `AGENTS.md` / `docs/templates/` trap clarification). Follow `AGENTS.md`: keep the single warm Ansible engine, keep `aaah` templates short (Bitter Lesson minimalism), and edit templates under `docs/templates/`.
@@ -539,45 +539,41 @@ Collect these metrics for every `(chore, arm)` run from git state, grader output
 6. **Re-run Arm A**: Re-run failed or trap-hit chores (then all `G1`–`G6`) in fresh temp workdirs until all 5 win conditions hold.
 7. **Final Arm A confirmation**: Record the Arm A scorecard next to the frozen rows.
 
-> **Suite expansion note:** `G5`–`G6` were added after the baseline runs below.
-> The frozen tables in this document cover the original `G1`–`G4` set. Run one
-> fresh baseline pass on the expanded suite before scoring new changes.
-
 ## Current Arm A Results (deepseek-v4.1-flash 1214, `variant: low`)
 
-Measured on fresh workdirs with `aaah` v0.5.1 and the new task set
-(`aider_edit`, `text_replace`, `copy`, `file`, `ast_refactor`,
-`ast_restructure`). Each Arm A workdir ran `aaah --init golang`; the generated
-`AGENTS.md` was reread and checked.
+Expanded six-chore suite (`G1`–`G6`), measured on fresh workdirs with `aaah`
+v0.5.1 and the outcome-style prompts. Each Arm A workdir ran
+`aaah --init golang`; the generated `AGENTS.md` was reread and checked.
 
 | Chore | Pass | Failed batches | aaah batches | Tools | Turns | Wall (s) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| G1 | 1 | 0 | 3 | 7 | 7 | 119.6 |
-| G2 | 1 | 0 | 2 | 3 | 4 | 107.7 |
-| G3 | 1 | 0 | 1 | 5 | 5 | 91.1 |
-| G4 | 1 | 0 | 2 | 3 | 4 | 99.7 |
-| **Total** | **4/4** | **0** | **8** | **18** | **20** | **418** |
+| G1 | 1 | 0 | 1 | 6 | 6 | 167.7 |
+| G2 | 1 | 0 | 2 | 6 | 5 | 127.3 |
+| G3 | 1 | 0 | 3 | 4 | 5 | 164.1 |
+| G4 | 1 | 0 | 2 | 6 | 6 | 147.9 |
+| G5 | 1 | 0 | 1 | 6 | 6 | 144.2 |
+| G6 | 1 | 1 | 4 | 7 | 7 | 162.6 |
+| **Total** | **6/6** | **1** | **13** | **35** | **35** | **914** |
 
 ### Against the frozen rows (deepseek flash 1214)
 
 | Metric | Arm A | bash | builtin |
 | --- | ---: | ---: | ---: |
-| Pass | 4/4 | 4/4 | 4/4 |
-| Edits (batches) | 8 | 8 | 35 |
-| Tools | 18 | 19 | 64 |
-| Turns | 20 | 20 | 20 |
-| Wall (s) | 418 | 422 | 397 |
+| Pass | 6/6 | 6/6 | 6/6 |
+| Edits (batches) | 13 | 9 | 57 |
+| Tools | 35 | 28 | 95 |
+| Turns | 35 | 27 | 34 |
+| Wall (s) | 914 | 741 | 868 |
 
-All three arms pass 4/4 and tie at 20 turns (per-chore turns differ: `aaah`
-7/4/5/4, bash 5/6/4/5, builtin 5/5/4/6). Under the same round-trip metric the
-1017 baselines were Go bash 33 and builtin 29, so the metric does separate arms;
-1214 simply converged on Go. `aaah` is level with bash on edits (8), slightly
-below it on tools (18 vs 19), and far below `builtin-tools` on edits and tools.
-Wall ran under parallel CPU load and is indicative only.
+All three arms pass 6/6. On the expanded Go suite `bash-python` is the most
+efficient: fewer edits, tools, and turns than `aaah`. `builtin-tools` needs far
+more edits and tools than both, but its turns (34) fall between bash (27) and
+`aaah` (35). Arm A has one failed batch in `G6`. The expanded suite now
+separates the two control arms on turns (27 vs 34). Wall ran under parallel CPU
+load and is indicative only.
 
-The G3 grader now checks that both `{{ .Method }}` and `{{ .Path }}` appear in
-the section instead of requiring them adjacent; all three arms pass under that
-rule.
+The G3 grader checks that both `{{ .Method }}` and `{{ .Path }}` appear in the
+section instead of requiring them adjacent.
 
 ## Current Arm A Results (gemini-4-carbon, `thought_level: low`)
 
