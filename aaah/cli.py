@@ -13,7 +13,7 @@ Usage:
     aaah --jsonl <<'JSONL'                      # newline-delimited JSON tasks (auto-detected)
     aaah --no-verify <<'YML'                    # skip automatic idempotency --check pass
     aaah --retry [--from N | --from-failed]     # retry last failed stdin batch
-    aaah --init [python|golang]                 # wire AGENTS.md & docs/agents/ansible.md
+    aaah --init [LANGS]                         # wire AGENTS.md & docs/agents/ansible.md
     aaah --roles                                # list bundled and project roles
     aaah undo [--list]                          # revert the last batch
     aaah --check --diff <<'YML'                 # ansible-playbook flags pass through
@@ -26,7 +26,7 @@ Flags handled by aaah:
     --retry          Re-run the last failed batch saved in external state storage.
     --from N         With --retry, start at 1-based task N (slices bare task list).
     --from-failed    With --retry, start at the task that failed in the last run.
-    --init [LANG]    Wire AGENTS.md and docs/agents/ansible.md using aaah itself.
+    --init [LANGS]   Wire AGENTS.md and docs/agents/ansible.md (auto or comma-separated).
     --cleanup DIR    Remove DIR in a finally block after the run.
     --roles          List available roles with their descriptions and vars.
     --version        Print aaah version and exit.
@@ -48,7 +48,45 @@ from typing import Any
 from aaah import get_version
 
 HERE = Path(__file__).resolve().parent
-LANG_ALIASES = {"py": "python", "python": "python", "go": "golang", "golang": "golang"}
+LANG_ALIASES = {
+    "py": "python",
+    "python": "python",
+    "go": "golang",
+    "golang": "golang",
+    "ts": "typescript",
+    "js": "typescript",
+    "node": "typescript",
+    "typescript": "typescript",
+    "javascript": "typescript",
+}
+_LANG_TITLES = {"python": "Python", "golang": "Go", "typescript": "JS/TS"}
+_SKIP_WALK_DIRS = frozenset(
+    {
+        ".git",
+        "node_modules",
+        ".venv",
+        "venv",
+        "vendor",
+        "dist",
+        "build",
+        "__pycache__",
+        ".tox",
+        ".mypy_cache",
+        ".ruff_cache",
+    }
+)
+_EXT_TO_LANG = {
+    ".py": "python",
+    ".go": "golang",
+    ".ts": "typescript",
+    ".tsx": "typescript",
+    ".mts": "typescript",
+    ".cts": "typescript",
+    ".js": "typescript",
+    ".jsx": "typescript",
+    ".mjs": "typescript",
+    ".cjs": "typescript",
+}
 
 
 def _templates_dir() -> Path:
@@ -288,39 +326,186 @@ def _check_golang_tools() -> None:
     print("\n".join(lines))
 
 
+def _has_typescript_pkg(root: Path, has_node: bool) -> bool:
+    """Return True if the typescript npm package is resolvable locally or globally."""
+    import shutil
+    import subprocess
+
+    for base in (root, *root.parents):
+        if (base / "node_modules" / "typescript").is_dir():
+            return True
+    if not has_node:
+        return False
+    proc = subprocess.run(
+        ["node", "-e", "require.resolve('typescript')"],
+        cwd=str(root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode == 0:
+        return True
+    if shutil.which("npm"):
+        gproc = subprocess.run(
+            ["npm", "root", "-g"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if gproc.returncode == 0:
+            groot = gproc.stdout.strip()
+            if groot and (Path(groot) / "typescript").is_dir():
+                return True
+    return False
+
+
+def _check_typescript_tools(cwd: Path | None = None) -> None:
+    """Check Node, TypeScript, and JS/TS formatter config after --init typescript."""
+    import shutil
+
+    from aaah.fast import find_js_format_cmd
+
+    root = cwd or Path.cwd()
+    has_node = bool(shutil.which("node"))
+    has_ts = _has_typescript_pkg(root, has_node)
+    fmt_cmd = find_js_format_cmd(root)
+
+    notes: list[str] = []
+    if not has_node:
+        notes.append(
+            "- Missing `node` on `PATH`. Install Node.js to enable JS/TS validation and `ast_refactor`."
+        )
+    if not has_ts:
+        notes.append(
+            "- `typescript` package not found. Install it (`npm install -D typescript` or "
+            "`npm install -g typescript`) to enable TS/JSX validation and `ast_refactor`."
+        )
+    if fmt_cmd is None:
+        notes.append(
+            "- No `format` script found in `package.json` or `justfile`. Add one that accepts "
+            'file paths (for example, `"format": "prettier --write"` or '
+            '`"format": "biome check --write"`) so `aaah` can format edited JS/TS files automatically.'
+        )
+    if notes:
+        print("\n".join(["", "## JS/TS tools", "", *notes]))
+
+
 def _maybe_check_init_tools(argv: list[str]) -> None:
     """Run post-init tool checks in the client process (so TTY detection works)."""
     opts, _ = _split_aaah_flags(list(argv))
-    if opts["init_mode"] and _detect_lang(opts["init_lang"]) == "golang":
+    if not opts["init_mode"]:
+        return
+    langs = _detect_langs(opts["init_lang"])
+    if "golang" in langs:
         _check_golang_tools()
+    if "typescript" in langs:
+        _check_typescript_tools()
 
 
-def _detect_lang(explicit: str | None) -> str:
-    """Resolve explicit language name or auto-detect from cwd."""
+def _detect_langs(explicit: str | None, cwd: Path | None = None) -> list[str]:
+    """Resolve explicit comma-separated languages or auto-detect from cwd by file count."""
     if explicit is not None:
-        key = explicit.strip().lower()
-        if key not in LANG_ALIASES:
-            valid = ", ".join(sorted(set(LANG_ALIASES.values())))
-            sys.exit(f"aaah: unknown --init language {explicit!r}; choose one of: {valid}")
-        return LANG_ALIASES[key]
-    if (Path.cwd() / "go.mod").is_file():
-        return "golang"
-    return "python"
+        langs: list[str] = []
+        valid = ", ".join(sorted(set(LANG_ALIASES.values())))
+        for raw in explicit.split(","):
+            key = raw.strip().lower()
+            if not key or key not in LANG_ALIASES:
+                bad = raw.strip() or explicit
+                sys.exit(f"aaah: unknown --init language {bad!r}; choose from: {valid}")
+            canonical = LANG_ALIASES[key]
+            if canonical not in langs:
+                langs.append(canonical)
+        return langs
+
+    root = cwd or Path.cwd()
+    counts: dict[str, int] = {}
+    for _, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in _SKIP_WALK_DIRS]
+        for fname in files:
+            lang = _EXT_TO_LANG.get(Path(fname).suffix.lower())
+            if lang is not None:
+                counts[lang] = counts.get(lang, 0) + 1
+    if counts:
+        return [lang for lang, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+    if (root / "go.mod").is_file():
+        return ["golang"]
+    if any((root / name).is_file() for name in ("tsconfig.json", "jsconfig.json", "package.json")):
+        return ["typescript"]
+    return ["python"]
 
 
-def _build_init_tasks(lang: str) -> str:
+def _render_init_docs(langs: list[str]) -> tuple[str, str]:
+    """Compose (agents_section, ansible_doc) from docs/templates/ for ordered langs."""
+    tpl_root = _templates_dir()
+    core_dir = tpl_root / "core"
+    core_agents = core_dir / "agents-section.md"
+    core_ansible = core_dir / "ansible.md"
+    if not core_agents.is_file() or not core_ansible.is_file():
+        sys.exit(f"aaah: missing core templates under {core_dir}")
+
+    has_restructure = any(lang in ("python", "golang") for lang in langs)
+    direct_tasks = (
+        "`aider_edit`, `text_replace`, `copy`, `file`, `ast_refactor`, and `ast_restructure`"
+        if has_restructure
+        else "`aider_edit`, `text_replace`, `copy`, `file`, and `ast_refactor`"
+    )
+    restructure_role = (
+        "- `ast_restructure`: project-wide AST pattern rewrite (Python `rope`, Go `gofmt -r` / `rf`).\n"
+        "  Vars: `pattern`?, `goal`?, `paths`?, `args`?, `imports`?, `script`?, `root`?.\n"
+        if has_restructure
+        else ""
+    )
+
+    ast_tasks_parts: list[str] = []
+    ast_example_parts: list[str] = []
+    ast_guide_parts: list[str] = []
+    aider_example = ""
+    for idx, lang in enumerate(langs):
+        ldir = tpl_root / lang
+        tasks_f = ldir / "ast-tasks.md"
+        ex_f = ldir / "ast-example.md"
+        guide_f = ldir / "ansible-guide.md"
+        aider_f = ldir / "aider-example.md"
+        for req in (tasks_f, ex_f, guide_f, aider_f):
+            if not req.is_file():
+                sys.exit(f"aaah: missing template {req}")
+        ast_tasks_parts.append(tasks_f.read_text(encoding="utf-8").rstrip("\n"))
+        ast_example_parts.append(ex_f.read_text(encoding="utf-8").rstrip("\n"))
+        ast_guide_parts.append(guide_f.read_text(encoding="utf-8").rstrip("\n"))
+        if idx == 0:
+            aider_example = aider_f.read_text(encoding="utf-8").rstrip("\n")
+
+    lang_title = ", ".join(_LANG_TITLES.get(lang, lang) for lang in langs)
+
+    agents_text = core_agents.read_text(encoding="utf-8")
+    agents_text = agents_text.replace("{{DIRECT_TASKS}}", direct_tasks)
+    agents_text = agents_text.replace("{{AST_TASKS}}", "\n".join(ast_tasks_parts))
+    agents_text = agents_text.replace("{{AIDER_EXAMPLE}}", aider_example)
+    agents_text = agents_text.replace("{{AST_EXAMPLES}}", "\n".join(ast_example_parts))
+
+    ansible_text = core_ansible.read_text(encoding="utf-8")
+    ansible_text = ansible_text.replace("{{LANG_TITLE}}", lang_title)
+    ansible_text = ansible_text.replace("{{DIRECT_TASKS}}", direct_tasks)
+    ansible_text = ansible_text.replace("{{RESTRUCTURE_ROLE}}\n", restructure_role)
+    ansible_text = ansible_text.replace("{{RESTRUCTURE_ROLE}}", restructure_role.rstrip("\n"))
+    ansible_text = ansible_text.replace("{{AST_GUIDE}}", "\n\n".join(ast_guide_parts))
+    return agents_text, ansible_text
+
+
+def _yaml_indented(text: str, spaces: int = 10) -> str:
+    pad = " " * spaces
+    return "\n".join(f"{pad}{line}" if line else "" for line in text.rstrip("\n").splitlines())
+
+
+def _build_init_tasks(langs: list[str]) -> str:
     """Build an Ansible playbook that wires AGENTS.md and docs/agents/ansible.md."""
-    tpl_dir = _templates_dir() / lang
-    ansible_doc = tpl_dir / "ansible.md"
-    agents_sec = tpl_dir / "agents-section.md"
-    if not ansible_doc.is_file() or not agents_sec.is_file():
-        sys.exit(f"aaah: missing templates for {lang} under {tpl_dir}")
+    agents_text, ansible_text = _render_init_docs(langs)
     cwd = Path.cwd()
     agents_dir = cwd / "docs" / "agents"
     dest_ansible = agents_dir / "ansible.md"
     dest_agents = cwd / "AGENTS.md"
-    section_lines = agents_sec.read_text(encoding="utf-8").rstrip("\n").splitlines()
-    indented = "\n".join(f"          {line}" if line else "" for line in section_lines)
+    indented_ansible = _yaml_indented(ansible_text, 10)
+    indented_agents = _yaml_indented(agents_text, 10)
     return (
         "- hosts: localhost\n"
         "  gather_facts: false\n"
@@ -329,8 +514,9 @@ def _build_init_tasks(lang: str) -> str:
         f"        path: {json.dumps(str(agents_dir))}\n"
         "        state: directory\n"
         "    - copy:\n"
-        f"        src: {json.dumps(str(ansible_doc))}\n"
         f"        dest: {json.dumps(str(dest_ansible))}\n"
+        "        content: !unsafe |2\n"
+        f"{indented_ansible}\n"
         "    - copy:\n"
         f"        dest: {json.dumps(str(dest_agents))}\n"
         "        force: false\n"
@@ -342,7 +528,7 @@ def _build_init_tasks(lang: str) -> str:
         '        marker_end: "<!-- /aaah -->"\n'
         "        insertafter: EOF\n"
         "        block: !unsafe |2\n"
-        f"\n{indented}\n"
+        f"\n{indented_agents}\n"
     )
 
 
@@ -436,14 +622,11 @@ def _auto_copy_validator(dest: str) -> str | None:
     suffix = Path(dest).suffix.lower()
     if suffix == ".py":
         return "python3 -m py_compile %s"
-    if suffix == ".go":
-        import shutil
-
-        if shutil.which("gofmt"):
-            return "gofmt -e %s"
     if suffix == ".json":
         return "python3 -m json.tool %s"
-    return None
+    from aaah.fast import _default_validator
+
+    return _default_validator(suffix)
 
 
 def _has_vars_decl(node: dict[object, object]) -> bool:
@@ -551,7 +734,7 @@ def _prepare_tasks(
                             cp["validate"] = auto
 
         if wrap_var is not None:
-            gr = node.get("go_restructure")
+            gr = node.get("ast_restructure")
             if isinstance(gr, dict):
                 for field in ("pattern", "goal"):
                     val = gr.get(field)
@@ -561,7 +744,7 @@ def _prepare_tasks(
             tvars = node.get("vars")
             if (
                 isinstance(inc, dict)
-                and inc.get("name") == "go_restructure"
+                and inc.get("name") == "ast_restructure"
                 and isinstance(tvars, dict)
             ):
                 for field in ("pattern", "goal"):
@@ -1002,11 +1185,11 @@ def main(argv: list[str], *, stdin_bytes: bytes | None = None) -> None:
             args.append(trigger)
             use_stdin = True
         elif opts["init_mode"]:
-            lang = _detect_lang(opts["init_lang"])
+            langs = _detect_langs(opts["init_lang"])
             with tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8", suffix=".yml", delete=False
             ) as tmp_f:
-                tmp_f.write(_build_init_tasks(lang))
+                tmp_f.write(_build_init_tasks(langs))
                 init_tmp = Path(tmp_f.name)
             _patch_file_loader(has_cli_vars=has_cli_vars)
             args.append(str(init_tmp))

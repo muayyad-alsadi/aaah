@@ -1,0 +1,14 @@
+# ast_refactor: see meta/argument_specs.yml
+- name: "ast_refactor {{ op }} on {{ path }}"
+  ast_refactor:
+    op: '{{ op }}'
+    path: '{{ path }}'
+    lang: '{{ lang | default(omit) }}'
+    root: '{{ root | default(playbook_dir) }}'
+    symbol: '{{ symbol | default(omit) }}'
+    to: '{{ to | default(omit) }}'
+    lines: '{{ lines | default(omit) }}'
+    params: '{{ params | default(omit) }}'
+    expr: '{{ expr | default(omit) }}'
+    docs: '{{ docs | default(false) }}'
+  register: _ast_refactor_cmd

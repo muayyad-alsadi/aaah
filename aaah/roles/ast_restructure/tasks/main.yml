@@ -1,0 +1,12 @@
+# ast_restructure: see meta/argument_specs.yml
+- name: "ast_restructure {{ pattern | default('rf script') }}"
+  ast_restructure:
+    lang: '{{ lang | default(omit) }}'
+    pattern: '{{ pattern | default(omit) }}'
+    goal: '{{ goal | default(omit) }}'
+    args: '{{ args | default(omit) }}'
+    imports: '{{ imports | default(omit) }}'
+    script: '{{ script | default(omit) }}'
+    paths: '{{ paths | default(omit) }}'
+    root: '{{ root | default(playbook_dir) }}'
+  register: _ast_restructure_cmd

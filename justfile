@@ -18,7 +18,7 @@ roles:
 
 # run pure in-process fast unit tests (<1s)
 test-fast:
-    PYTHONPATH="${PWD}${PYTHONPATH:+:$PYTHONPATH}" python3 -m unittest tests/test_fast.py aaah/roles/py_refactor/tests/test_rope_roles.py aaah/roles/go_move/tests/test_go_move.py
+    PYTHONPATH="${PWD}${PYTHONPATH:+:$PYTHONPATH}" python3 -m unittest tests/test_fast.py aaah/roles/ast_refactor/tests/test_rope_roles.py aaah/roles/ast_refactor/tests/test_go_roles.py aaah/roles/ast_refactor/tests/test_go_move.py aaah/roles/ast_refactor/tests/test_ts_refactor.py
 
 # run Python unit tests and Ansible role integration tests in parallel
 test:

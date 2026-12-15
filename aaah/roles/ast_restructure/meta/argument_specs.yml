@@ -1,0 +1,43 @@
+argument_specs:
+  main:
+    short_description: Rewrite Python or Go code patterns across the project.
+    description:
+      - Unified AST pattern rewriting role supporting Python (rope.refactor.restructure)
+        and Go (gofmt -r or rsc.io/rf).
+      - Infers the target language from lang, script, paths, or directory contents.
+      - Supports --check mode and reports Changed 0 on a second run.
+    options:
+      lang:
+        type: str
+        required: false
+        description: Optional language override (python or golang).
+      pattern:
+        type: str
+        required: false
+        description: Pattern to match (e.g. "${a}.old(${b})" for Python or "interface{}" for Go).
+      goal:
+        type: str
+        required: false
+        description: Replacement template (e.g. "(${a} + ${b})" for Python or "any" for Go).
+      args:
+        type: dict
+        required: false
+        description: Optional per-variable constraints for Python rope restructure.
+      imports:
+        type: list
+        elements: str
+        required: false
+        description: Optional import lines to add to modified Python files.
+      script:
+        type: str
+        required: false
+        description: rsc.io/rf refactoring script for type-aware Go rewrites.
+      paths:
+        type: list
+        elements: str
+        required: false
+        description: Files or directories to rewrite (relative to root).
+      root:
+        type: str
+        required: false
+        description: Project or module root directory. Defaults to the current directory.

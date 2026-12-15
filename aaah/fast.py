@@ -8,6 +8,7 @@ import difflib
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -151,10 +152,58 @@ def _validate_in_process(data: bytes, raw_path: str, suffix: str) -> bool:
     return False
 
 
+_JS_SUFFIXES = frozenset({".js", ".mjs", ".cjs"})
+_TS_SUFFIXES = frozenset({".ts", ".tsx", ".jsx", ".mts", ".cts"})
+_JS_TS_SUFFIXES = _JS_SUFFIXES | _TS_SUFFIXES
+_JUST_FORMAT_RE = re.compile(r"^format(?:\s+[^:]*)?:(?!=)")
+
+
+def _ts_refactor_script() -> Path:
+    """Return the bundled Node TypeScript refactor/validation helper script."""
+    return Path(__file__).resolve().parent / "roles" / "ast_refactor" / "files" / "ts_refactor.mjs"
+
+
+def find_js_format_cmd(cwd: Path) -> list[str] | None:
+    """Discover a project JS/TS format command by convention (package.json or justfile)."""
+    pkg_json = cwd / "package.json"
+    if pkg_json.is_file():
+        try:
+            pkg = json.loads(pkg_json.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            pkg = None
+        if isinstance(pkg, dict):
+            scripts = pkg.get("scripts")
+            if isinstance(scripts, dict) and isinstance(scripts.get("format"), str) and scripts["format"].strip():
+                if (cwd / "pnpm-lock.yaml").is_file():
+                    cmd = ["pnpm", "run", "format", "--"]
+                elif (cwd / "yarn.lock").is_file():
+                    cmd = ["yarn", "format"]
+                elif (cwd / "bun.lockb").is_file() or (cwd / "bun.lock").is_file():
+                    cmd = ["bun", "run", "format", "--"]
+                else:
+                    cmd = ["npm", "run", "format", "--"]
+                if shutil.which(cmd[0]):
+                    return cmd
+    for name in ("justfile", "Justfile"):
+        jf = cwd / name
+        if jf.is_file() and shutil.which("just"):
+            try:
+                text = jf.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            if any(_JUST_FORMAT_RE.match(line) for line in text.splitlines()):
+                return ["just", "format"]
+    return None
+
+
 def _default_validator(suffix: str) -> str | None:
     """Return an external validator command for extensions not checked in-process."""
     if suffix == ".go" and shutil.which("gofmt"):
         return "gofmt -e %s"
+    if suffix in _JS_SUFFIXES and shutil.which("node"):
+        return "node --check %s"
+    if suffix in _TS_SUFFIXES and shutil.which("node"):
+        return f"node {shlex.quote(str(_ts_refactor_script()))} --validate %s"
     return None
 
 
@@ -183,6 +232,10 @@ def _run_autofix(tmp_path: Path, suffix: str) -> bytes:
             cmd = ["gofmt", "-w", str(tmp_path)]
     elif suffix == ".py" and shutil.which("ruff"):
         cmd = ["ruff", "check", "--select", "F401,I", "--fix", "--quiet", str(tmp_path)]
+    elif suffix in _JS_TS_SUFFIXES:
+        fmt = find_js_format_cmd(Path.cwd())
+        if fmt is not None:
+            cmd = [*fmt, str(tmp_path)]
     if cmd is not None:
         subprocess.run(cmd, capture_output=True, text=True, check=False)
     return tmp_path.read_bytes()

@@ -1,7 +1,0 @@
-# go_move: see meta/argument_specs.yml
-- name: "go_move {{ go_func }} from {{ go_src }} to {{ go_dest }}"
-  go_move:
-    go_src: '{{ go_src }}'
-    go_dest: '{{ go_dest }}'
-    go_func: '{{ go_func }}'
-  register: _go_move_del

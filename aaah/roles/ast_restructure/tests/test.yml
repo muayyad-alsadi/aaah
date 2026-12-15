@@ -1,0 +1,54 @@
+# Unified Ansible smoke test for ast_restructure (Python + Go)
+- tempfile: {state: directory, suffix: ast_restructure}
+  register: tmp
+- block:
+    - copy:
+        dest: '{{ tmp.path }}/app.py'
+        content: |2
+          def legacy_add(a, b):
+              return a + b
+
+
+          def run():
+              return legacy_add(2, 3)
+    - name: python rewrite twice; second run changes nothing
+      include_role: {name: ast_restructure}
+      vars:
+        root: '{{ tmp.path }}'
+        pattern: 'legacy_add(${a}, ${b})'
+        goal: '(${a} + ${b})'
+        paths: [app.py]
+      loop: [1, 2]
+    - assert:
+        that:
+          - "'return (2 + 3)' in lookup('file', tmp.path ~ '/app.py')"
+          - not _ast_restructure_cmd.changed
+        fail_msg: "ast_restructure python smoke failed"
+
+    - copy:
+        dest: '{{ tmp.path }}/go.mod'
+        content: |2
+          module example.com/smoke
+
+          go 1.24
+    - copy:
+        dest: '{{ tmp.path }}/a.go'
+        content: !unsafe |2
+          package smoke
+
+          func box(v interface{}) any { return v }
+    - name: go rewrite twice; second run changes nothing
+      include_role: {name: ast_restructure}
+      vars:
+        root: '{{ tmp.path }}'
+        pattern: !unsafe 'interface{}'
+        goal: any
+        paths: [a.go]
+      loop: [1, 2]
+    - assert:
+        that:
+          - "'func box(v any) any' in lookup('file', tmp.path ~ '/a.go')"
+          - not _ast_restructure_cmd.changed
+        fail_msg: "ast_restructure go smoke failed"
+  always:
+    - file: {path: '{{ tmp.path }}', state: absent}

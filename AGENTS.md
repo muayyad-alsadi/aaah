@@ -32,20 +32,20 @@ just publish      # build, check, and upload to PyPI (requires consent)
   auto-validation), closest-window diffs, and external undo ring.
 - `aaah/aaah_workarounds.py`: Ansible import/startup cache.
 - `aaah/action_plugins/`: in-process Ansible action plugins (`copy`,
-  `text_replace`, `py_refactor`, `py_restructure`, `go_move`, `go_refactor`,
-  `go_restructure`, `normal`).
+  `aider_edit`, `text_replace`, `ast_refactor`, `ast_restructure`, `normal`).
 - `aaah/ansible_callback_plugins/`: compact Markdown callback (`agent_md`).
-- `aaah/roles/`: bundled core (`text_replace`), Python (`py_refactor`,
-  `py_restructure`), and Go (`go_move`, `go_refactor`, `go_restructure`) roles.
-- `docs/templates/<lang>/`: target-project `AGENTS.md` section and
-  `docs/agents/ansible.md` guide (bundled into `aaah/templates/<lang>/` at
+- `aaah/roles/`: bundled core (`aider_edit`, `text_replace`) and unified AST
+  (`ast_refactor`, `ast_restructure`) roles for Python, Go, and JS/TS.
+- `docs/templates/`: composable `core/` and per-language (`python/`,
+  `golang/`, `typescript/`) templates (bundled into `aaah/templates/` at
   wheel build time).
 
 ## Safety Rails
 
 - Do NOT publish to PyPI (`just publish`) or push to a remote without explicit
   user consent.
-- Keep `aaah` Python-default (core + `rope`) and Go optional (`[golang]`).
+- Keep `aaah` Python-default (core + `rope`) with Go and JS/TS AST support
+  using external project tools (`gopls`/`goimports`/`rf`, `node`/`typescript`).
 
 ## Agent Tooling (aaah)
 
@@ -68,11 +68,11 @@ just publish      # build, check, and upload to PyPI (requires consent)
 - **How `aaah` differs from `ansible-playbook`:**
   - Pipe JSONL (`{...}` per line) with named raw blocks (`<<< @name` …
     `>>> @name` bound via `"@key": "name"`) on stdin.
-  - Runs `aider_edit`, `text_replace`, `copy`, `file`, `py_refactor`, and
-    `py_restructure` directly in-process.
-  - Agents SHOULD prefer Python AST tasks over rewriting files: `py_refactor`
-    (`op`: `rename`|`move`|`inline`|`signature`|`extract`|`imports`|`use_function`|`local_to_field`|`introduce_factory`;
-    `path`, `symbol`?, `to`?, `lines`?, `params`?), `py_restructure`
+  - Runs `aider_edit`, `text_replace`, `copy`, `file`, `ast_refactor`, and
+    `ast_restructure` directly in-process.
+  - Agents SHOULD prefer Python AST tasks over rewriting files: `ast_refactor`
+    (`op`: `rename`|`move`|`move_file`|`inline`|`signature`|`extract`|`imports`|`use_function`|`local_to_field`|`introduce_factory`;
+    `path`, `symbol`?, `to`?, `lines`?, `params`?), `ast_restructure`
     (`pattern`, `goal`, `paths`?).
   - For literal edits: `aider_edit` (`@blocks`, `autofix`?) for multi-line
     Aider `SEARCH/REPLACE` blocks (file path above each block);
@@ -80,8 +80,9 @@ just publish      # build, check, and upload to PyPI (requires consent)
     `autofix`?) for exact substring edits.
   - Auto-verifies idempotency (`--check`), creates parent dirs on `copy`,
     keeps `{{ }}`/`${{ }}` literal when no vars apply, and validates
-    `.py`/`.go`/`.json`/`.yml`/`.xml`/`.svg`/`.ini` before write.
-  - `py_refactor` (`op: move`) auto-creates missing destination files/folders.
+    `.py`/`.go`/`.js`/`.ts`/`.tsx`/`.jsx`/`.json`/`.yml`/`.xml`/`.svg`/`.ini`
+    before write.
+  - `ast_refactor` (`op: move`) auto-creates missing destination files/folders.
   - Stores retry and undo state outside the repo (`aaah --retry
     [--from-failed]`, `aaah undo`) so `git status` stays clean.
 - Most used tasks, one batch:
@@ -99,7 +100,7 @@ just publish      # build, check, and upload to PyPI (requires consent)
   {"copy": {"dest": "docs/note.md", "content": "# Note\n"}}
   {"aider_edit": {"@blocks": "b"}}
   {"text_replace": {"edits": [{"path": "README.md", "old_text": "v1", "new_text": "v2"}]}}
-  {"py_refactor": {"op": "rename", "path": "pkg/cli.py", "symbol": "run_build:out", "to": "out_path", "docs": true}}
+  {"ast_refactor": {"op": "rename", "path": "pkg/cli.py", "symbol": "run_build:out", "to": "out_path", "docs": true}}
   JSONL
   ```
 <!-- /aaah -->

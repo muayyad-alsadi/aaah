@@ -25,6 +25,7 @@ from aaah.cli import (  # noqa: E402
 from aaah.fast import (  # noqa: E402
     FastEditError,
     apply_undo,
+    find_js_format_cmd,
     list_undo,
     record_undo,
     run_text_replace_batch,
@@ -310,7 +311,7 @@ class TestPatternLiterals(unittest.TestCase):
     def test_prepare_tasks_keeps_role_arg_templateable(self) -> None:
         tasks: list[dict[str, object]] = [
             {
-                "go_restructure": {
+                "ast_restructure": {
                     "pattern": "{{ pattern | default(omit) }}",
                     "goal": "{{ goal | default(omit) }}",
                 }
@@ -318,7 +319,7 @@ class TestPatternLiterals(unittest.TestCase):
         ]
         out = _prepare_tasks(tasks)
         assert isinstance(out, list)
-        args = out[0]["go_restructure"]
+        args = out[0]["ast_restructure"]
         assert isinstance(args, dict)
         self.assertEqual(args["pattern"], "{{ pattern | default(omit) }}")
         self.assertNotEqual(
@@ -670,7 +671,68 @@ class TestAiderEdit(unittest.TestCase):
             self.assertEqual(f1.read_text(encoding="utf-8"), "a = 1\n")
 
 
-if __name__ == "__main__":
+class TestJsTsValidationAndFormat(unittest.TestCase):
+    def test_js_prewrite_syntax_validation(self) -> None:
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        with tempfile.TemporaryDirectory() as tmp:
+            js_f = Path(tmp) / "app.js"
+            js_f.write_text("const x = 1;\n", encoding="utf-8")
+            with self.assertRaises(FastEditError) as ctx:
+                run_text_replace_batch(
+                    [{"path": str(js_f), "old_text": "const x = 1;", "new_text": "const x = ("}]
+                )
+            self.assertIn("validate failed", str(ctx.exception))
+            self.assertEqual(js_f.read_text(encoding="utf-8"), "const x = 1;\n")
 
+            res = run_text_replace_batch(
+                [{"path": str(js_f), "old_text": "const x = 1;", "new_text": "const x = 2;"}]
+            )
+            self.assertEqual(res["changed"], 1)
+            self.assertEqual(js_f.read_text(encoding="utf-8"), "const x = 2;\n")
+
+    def test_find_js_format_cmd_lockfiles_justfile_and_missing(self) -> None:
+        from unittest.mock import patch
+
+        def all_tools(name: str) -> str:
+            return f"/usr/bin/{name}"
+
+        cases = [
+            (None, ["npm", "run", "format", "--"]),
+            ("pnpm-lock.yaml", ["pnpm", "run", "format", "--"]),
+            ("yarn.lock", ["yarn", "format"]),
+            ("bun.lock", ["bun", "run", "format", "--"]),
+            ("bun.lockb", ["bun", "run", "format", "--"]),
+        ]
+        for lockfile, expected in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                cwd = Path(tmp)
+                (cwd / "package.json").write_text(
+                    '{"scripts": {"format": "prettier --write"}}\n', encoding="utf-8"
+                )
+                if lockfile is not None:
+                    (cwd / lockfile).write_text("", encoding="utf-8")
+                with patch("shutil.which", side_effect=all_tools):
+                    self.assertEqual(find_js_format_cmd(cwd), expected)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            (cwd / "justfile").write_text(
+                "format *files:\n    prettier --write {{files}}\n", encoding="utf-8"
+            )
+            with patch("shutil.which", side_effect=all_tools):
+                self.assertEqual(find_js_format_cmd(cwd), ["just", "format"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            (cwd / "justfile").write_text('format := "prettier"\n', encoding="utf-8")
+            with patch("shutil.which", side_effect=all_tools):
+                self.assertIsNone(find_js_format_cmd(cwd))
+
+        with tempfile.TemporaryDirectory() as tmp, patch("shutil.which", side_effect=all_tools):
+            self.assertIsNone(find_js_format_cmd(Path(tmp)))
+
+
+if __name__ == "__main__":
     unittest.main()
 

@@ -1,9 +1,0 @@
-# go_restructure: see meta/argument_specs.yml
-- name: "go_restructure {{ pattern | default('rf script') }}"
-  go_restructure:
-    pattern: '{{ pattern | default(omit) }}'
-    goal: '{{ goal | default(omit) }}'
-    script: '{{ script | default(omit) }}'
-    paths: '{{ paths | default(omit) }}'
-    root: '{{ root | default(playbook_dir) }}'
-  register: _go_restructure_cmd

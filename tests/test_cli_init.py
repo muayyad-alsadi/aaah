@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from aaah.cli import _templates_dir
+from aaah.cli import _check_typescript_tools, _detect_langs, _templates_dir
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -44,8 +44,10 @@ class TestInit(unittest.TestCase):
             self.assertIn("## Agent Tooling (aaah)", agents)
             self.assertIn("<!-- /aaah -->", agents)
             self.assertNotIn("Drop this section", agents)
-            self.assertIn("py_refactor", agents)
-            self.assertIn("py_refactor", ansible_md)
+            self.assertIn("ast_refactor", agents)
+            self.assertIn("ast_restructure", agents)
+            self.assertIn("ast_refactor", ansible_md)
+            self.assertIn("Python AST", ansible_md)
 
     def test_init_autodetects_golang(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -57,18 +59,104 @@ class TestInit(unittest.TestCase):
             agents = (cwd / "AGENTS.md").read_text(encoding="utf-8")
             ansible_md = (cwd / "docs" / "agents" / "ansible.md").read_text(encoding="utf-8")
             self.assertIn("Existing rules.", agents)
-            self.assertIn("go_refactor", agents)
-            self.assertIn("go_refactor", ansible_md)
+            self.assertIn("ast_refactor", agents)
+            self.assertIn("Go AST", agents)
+            self.assertIn("Go AST", ansible_md)
+
+    def test_init_polyglot_comma_separated_respects_order(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            proc = _run_aaah(["--init", "python,ts", "--verify"], cwd)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            agents = (cwd / "AGENTS.md").read_text(encoding="utf-8")
+            ansible_md = (cwd / "docs" / "agents" / "ansible.md").read_text(encoding="utf-8")
+            self.assertIn("Python AST", agents)
+            self.assertIn("JS/TS AST", agents)
+            self.assertLess(agents.index("Python AST"), agents.index("JS/TS AST"))
+            self.assertIn("Reference (Python, JS/TS)", ansible_md)
+            self.assertLess(ansible_md.index("Python AST"), ansible_md.index("JS/TS AST"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            proc = _run_aaah(["--init", "go,ts", "--no-verify"], cwd)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            agents = (cwd / "AGENTS.md").read_text(encoding="utf-8")
+            ansible_md = (cwd / "docs" / "agents" / "ansible.md").read_text(encoding="utf-8")
+            self.assertIn("Go AST", agents)
+            self.assertIn("JS/TS AST", agents)
+            self.assertLess(agents.index("Go AST"), agents.index("JS/TS AST"))
+            self.assertIn("Reference (Go, JS/TS)", ansible_md)
+
+    def test_detect_langs_orders_by_file_count_and_skips_ignored_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            (cwd / "src").mkdir()
+            for idx in range(3):
+                (cwd / "src" / f"f{idx}.ts").write_text("export const x = 1;\n", encoding="utf-8")
+            (cwd / "app.py").write_text("x = 1\n", encoding="utf-8")
+            # Ignored directories must not skew counts.
+            nm = cwd / "node_modules" / "pkg"
+            nm.mkdir(parents=True)
+            for idx in range(10):
+                (nm / f"m{idx}.py").write_text("x = 1\n", encoding="utf-8")
+            self.assertEqual(_detect_langs(None, cwd), ["typescript", "python"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            (cwd / "a.go").write_text("package main\n", encoding="utf-8")
+            (cwd / "b.go").write_text("package main\n", encoding="utf-8")
+            (cwd / "ui.tsx").write_text("export const A = 1;\n", encoding="utf-8")
+            self.assertEqual(_detect_langs(None, cwd), ["golang", "typescript"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            (cwd / "package.json").write_text('{"name": "demo"}\n', encoding="utf-8")
+            self.assertEqual(_detect_langs(None, cwd), ["typescript"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(_detect_langs(None, Path(tmp)), ["python"])
+
+    def test_check_typescript_tools_reports_missing_tools_and_format_hint(self) -> None:
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            buf = io.StringIO()
+            with patch("shutil.which", return_value=None), redirect_stdout(buf):
+                _check_typescript_tools(cwd)
+            out = buf.getvalue()
+            self.assertIn("Missing `node`", out)
+            self.assertIn("`typescript` package not found", out)
+            self.assertIn("No `format` script found in `package.json` or `justfile`", out)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            (cwd / "node_modules" / "typescript").mkdir(parents=True)
+            (cwd / "package.json").write_text(
+                '{"scripts": {"format": "prettier --write"}}\n', encoding="utf-8"
+            )
+            buf = io.StringIO()
+            with (
+                patch("shutil.which", side_effect=lambda name: f"/usr/bin/{name}"),
+                redirect_stdout(buf),
+            ):
+                _check_typescript_tools(cwd)
+            self.assertEqual(buf.getvalue(), "")
 
     def test_templates_list_bundled_roles_without_discovery(self) -> None:
         tpl = _templates_dir()
         py = (tpl / "python" / "agents-section.md").read_text(encoding="utf-8")
         go = (tpl / "golang" / "agents-section.md").read_text(encoding="utf-8")
-        for role in ("py_refactor", "py_restructure", "text_replace"):
+        ts = (tpl / "typescript" / "agents-section.md").read_text(encoding="utf-8")
+        for role in ("ast_refactor", "ast_restructure", "text_replace"):
             self.assertIn(role, py)
-        for role in ("go_move", "go_refactor", "go_restructure", "text_replace"):
             self.assertIn(role, go)
-        for text in (py, go):
+        self.assertIn("ast_refactor", ts)
+        self.assertIn("text_replace", ts)
+        self.assertNotIn("ast_restructure", ts)
+        for text in (py, go, ts):
             self.assertIn("Agents MUST NOT run `aaah --help`", text)
             self.assertIn("MUST NOT write text before the first tool call", text)
 

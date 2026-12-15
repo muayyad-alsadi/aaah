@@ -29,31 +29,34 @@ plus a small set of source-code roles we had to add:
 - **`aider_edit`**: patch-style multi-line edits using Aider `SEARCH/REPLACE`
   blocks (zero JSON escaping, zero unified-diff indent shift or `@@` count
   traps, CRLF and EOF safe).
-- **AST refactoring roles**: project-wide renames, moves, extracts, imports,
-  and pattern rewrites for Python (`py_refactor`, `py_restructure` via `rope`)
-  and Go (`go_move`, `go_refactor`, `go_restructure` via `gopls`, `gofmt -r`,
-  and `rf`).
+- **AST refactoring roles**: unified `ast_refactor` and `ast_restructure`
+  roles for project-wide renames, moves, extracts, imports, and pattern
+  rewrites across Python (`rope`), Go (`gopls`, `gofmt -r`, `rf`), and JS/TS
+  (`typescript`).
 
 ## Install
 
-Python support (core + `rope` AST refactoring) is included by default:
+Install `aaah` once for Python, Go, and JS/TS support:
 
 ```bash
 pip3 install aaah
 ```
 
-With Go support (`go` and `gofmt` must be on `PATH`):
-
-```bash
-pip3 install 'aaah[golang]'
-```
-
 ### Go Tools
 
-The Go AST roles use `gopls`, `goimports`, and `rf`. When you run `aaah --init`
-in a Go repository (or `aaah --init golang`), `aaah` checks for any missing
-tools and prompts you to install them. If a tool is left uninstalled, the roles
-fall back to `go run ...@version` (~1s extra per call).
+Go AST tasks use `gopls`, `goimports`, and `rf`. When you run `aaah --init`
+in a Go repository (or `aaah --init golang`), `aaah` checks for missing tools
+and prompts you to install them. If a tool is missing, `aaah` falls back to
+`go run ...@version` (~1s extra per call).
+
+### JS/TS Tools
+
+JS/TS validation and `ast_refactor` use `node` and the `typescript` package.
+For `autofix: true`, `aaah` runs your project's `format` script from
+`package.json` or `justfile` (for example, `prettier --write` or
+`biome check --write`). When you run `aaah --init` in a JS/TS repository
+(or `aaah --init ts`), `aaah` checks for `node`, `typescript`, and a `format`
+script.
 
 ## Using `aaah` on the Terminal (Without Agents)
 
@@ -74,7 +77,7 @@ pkg/cli.py
 {"copy": {"dest": "docs/note.md", "content": "# Note\n"}}
 {"aider_edit": {"@blocks": "b"}}
 {"text_replace": {"edits": [{"path": "README.md", "old_text": "v1", "new_text": "v2"}]}}
-{"py_refactor": {"op": "rename", "path": "pkg/cli.py", "symbol": "run_build:out", "to": "out_path", "docs": true}}
+{"ast_refactor": {"op": "rename", "path": "pkg/cli.py", "symbol": "run_build:out", "to": "out_path", "docs": true}}
 {"file": {"path": "tmp/old.txt", "state": "absent"}}
 JSONL
 
@@ -111,6 +114,7 @@ read PATH/TO/AGENTS-SECTION.md
 Template paths inside this repo (or your installed package):
 - Python: [docs/templates/python/agents-section.md](docs/templates/python/agents-section.md)
 - Go: [docs/templates/golang/agents-section.md](docs/templates/golang/agents-section.md)
+- JS/TS: [docs/templates/typescript/agents-section.md](docs/templates/typescript/agents-section.md)
 
 Then you can ask your agent
 
@@ -124,12 +128,15 @@ Run `aaah --init` in the root of your repository. It updates `AGENTS.md` and
 creates `docs/agents/ansible.md` idempotently using `aaah` itself:
 
 ```bash
-# Auto-detects go.mod -> golang, otherwise python
+# Auto-detects languages by source file count (ordered by importance)
 aaah --init
 
-# Or select the language explicitly
-aaah --init golang
+# Or select one or more languages explicitly
 aaah --init python
+aaah --init golang
+aaah --init typescript
+aaah --init python,ts
+aaah --init go,ts
 ```
 
 Then start or refresh your agent session with one short message:
@@ -150,7 +157,7 @@ several immediate traps for coding agents:
 | **High retry cost.** When `/dev/stdin` fails on task 4 of 6, stdin is gone and the agent must re-emit thousands of output tokens. | Saves the batch in external state (`$XDG_STATE_HOME/aaah`) so `aaah --retry --from-failed` resumes cheaply, and records an external `aaah undo` ring (keeping `git status` clean). |
 | **YAML header and escaping traps.** Needs `- hosts: localhost`, `connection: local`, `!unsafe`, `|2`, and unquoted `: ` / `{{ }}` workarounds. | Accepts concise JSONL + `<<< @name` raw blocks (`"@key": "name"`), wraps literal `{{ }}`/`${{ }}` automatically, and never requires a play header. |
 | **Slow cold startup and subprocess per edit.** Forking Python modules for every small edit adds seconds per batch. | Runs `copy`, `aider_edit`, `text_replace`, and AST roles in-process, caches Ansible startup work (`aaah_workarounds.py`), and uses a warm local daemon with `inotify` auto-exit. |
-| **No automatic idempotency or syntax gate.** Broken code reaches disk and is caught minutes later in tests or CI. | Auto-validates `.py`, `.go`, `.json`, `.yml`, `.xml`, `.svg`, and `.ini` before atomic write, then runs an in-process `--check` verification pass (`exit 2` on drift). |
+| **No automatic idempotency or syntax gate.** Broken code reaches disk and is caught minutes later in tests or CI. | Auto-validates `.py`, `.go`, `.js`, `.ts`, `.tsx`, `.jsx`, `.json`, `.yml`, `.xml`, `.svg`, and `.ini` before atomic write, then runs an in-process `--check` verification pass (`exit 2` on drift). |
 
 ## Why Custom Roles Instead of Stock `replace` or `patch`?
 
@@ -177,9 +184,9 @@ Stock Ansible text modules were designed for config files, not source code:
   - **`text_replace`** (`edits: [{path, old_text, new_text, replace_all?}]`,
     `autofix`?): exact byte-substring edits for short inline replacements,
     `replace_all: true`, or files containing literal conflict markers.
-  - **AST refactoring roles**: Python (`py_refactor`, `py_restructure` via
-    `rope`) and Go (`go_move`, `go_refactor`, `go_restructure` via `gopls`,
-    `gofmt -r`, `rsc.io/rf`) update all callers and imports across the project.
+  - **AST refactoring roles**: unified `ast_refactor` and `ast_restructure`
+    roles for Python (`rope`), Go (`gopls`, `gofmt -r`, `rsc.io/rf`), and
+    JS/TS (`typescript`) update all callers and imports across the project.
 
 See [docs/traps.md](docs/traps.md) for the full breakdown.
 
@@ -252,4 +259,6 @@ per operation:
   [python/agents-section.md](docs/templates/python/agents-section.md),
   [python/ansible.md](docs/templates/python/ansible.md),
   [golang/agents-section.md](docs/templates/golang/agents-section.md),
-  [golang/ansible.md](docs/templates/golang/ansible.md).
+  [golang/ansible.md](docs/templates/golang/ansible.md),
+  [typescript/agents-section.md](docs/templates/typescript/agents-section.md),
+  [typescript/ansible.md](docs/templates/typescript/ansible.md).

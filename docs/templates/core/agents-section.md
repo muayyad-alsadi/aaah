@@ -1,0 +1,43 @@
+- Agents MUST author file creates, edits, refactors, and deletes through
+  `aaah <<'JSONL'` (one JSON task per line; `pip3 install aaah`) in one
+  planned, idempotent Ansible task list. Agents MUST NOT use ad-hoc inline
+  scripts, shell redirection, or built-in edit tools for those changes.
+- Agents MUST put every file change of the chore in one task list. A task list
+  can create, edit, move, and delete files, so agents MUST NOT split the chore
+  into several batches. Follow-ups after that are left to the agent's best
+  judgment.
+- Agents MUST inspect related files with one shell command, and MUST NOT issue
+  one read call per file.
+- Agents MUST NOT write text before the first tool call or between tool calls.
+  Agents MUST finish the work and its verification, then send one final
+  summary.
+- Agents MUST NOT run `aaah --help`, `aaah --roles`, or `aaah --version`; this
+  section is complete.
+- Agents SHOULD log any failure departure in `docs/agents/failure-acks.md`.
+- **How `aaah` differs from `ansible-playbook`:**
+  - Pipe JSONL (`{...}` per line) with named raw blocks (`<<< @name` …
+    `>>> @name` bound via `"@key": "name"`) on stdin.
+  - Runs {{DIRECT_TASKS}} directly in-process.
+{{AST_TASKS}}
+  - For literal edits: `aider_edit` (`@blocks`, `autofix`?) for multi-line
+    Aider `SEARCH/REPLACE` blocks (file path above each block);
+    `text_replace` (`edits: [{path, old_text, new_text, replace_all?}]`,
+    `autofix`?) for exact substring edits.
+  - Auto-verifies idempotency (`--check`), creates parent dirs on `copy`,
+    keeps `{{ }}`/`${{ }}` literal when no vars apply, and validates
+    `.py`/`.go`/`.js`/`.ts`/`.tsx`/`.jsx`/`.json`/`.yml`/`.xml`/`.svg`/`.ini`
+    before write.
+  - `ast_refactor` (`op: move`) auto-creates missing destination files/folders.
+  - Stores retry and undo state outside the repo (`aaah --retry
+    [--from-failed]`, `aaah undo`) so `git status` stays clean.
+- Most used tasks, one batch:
+
+  ```bash
+  aaah <<'JSONL'
+{{AIDER_EXAMPLE}}
+  {"copy": {"dest": "docs/note.md", "content": "# Note\n"}}
+  {"aider_edit": {"@blocks": "b"}}
+  {"text_replace": {"edits": [{"path": "README.md", "old_text": "v1", "new_text": "v2"}]}}
+{{AST_EXAMPLES}}
+  JSONL
+  ```

@@ -16,10 +16,14 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Install dependencies
         run: |
           python3 -m pip install --upgrade pip
-          python3 -m pip install -e '.[golang,dev]'
+          python3 -m pip install -e '.[dev]'
+          npm install -g typescript
       - name: Lint and type check
         run: |
           ruff check .
@@ -29,7 +33,7 @@ jobs:
           for t in tests/test_*.py aaah/roles/*/tests/test_*.py; do python3 "$t"; done
       - name: Role Ansible tests
         run: |
-          for t in aaah/roles/*/tests/test.yml; do aaah < "$t"; done
+          for t in aaah/roles/*/tests/test.yml; do aaah --no-verify < "$t"; done
       - name: Build & check package
         run: |
           python3 -m build

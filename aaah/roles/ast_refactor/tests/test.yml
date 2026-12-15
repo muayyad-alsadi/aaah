@@ -1,0 +1,87 @@
+# Unified Ansible smoke test for ast_refactor (Python + Go)
+- tempfile: {state: directory, suffix: ast_refactor}
+  register: tmp
+- block:
+    - copy:
+        dest: '{{ tmp.path }}/src.py'
+        content: |2
+          def old_helper(a, b):
+              return a + b
+
+
+          def run():
+              return old_helper(1, 2)
+    - name: python rename twice; second run changes nothing
+      include_role: {name: ast_refactor}
+      vars:
+        root: '{{ tmp.path }}'
+        op: rename
+        path: src.py
+        symbol: old_helper
+        to: add_nums
+      loop: [1, 2]
+    - assert:
+        that:
+          - "'def add_nums(a, b):' in lookup('file', tmp.path ~ '/src.py')"
+          - "'return add_nums(1, 2)' in lookup('file', tmp.path ~ '/src.py')"
+          - not _ast_refactor_cmd.changed
+        fail_msg: "ast_refactor python rename smoke failed"
+
+    - copy:
+        dest: '{{ tmp.path }}/go.mod'
+        content: |2
+          module example.com/smoke
+
+          go 1.24
+    - copy:
+        dest: '{{ tmp.path }}/a.go'
+        content: !unsafe |2
+          package smoke
+
+          func oldFn(x int) int { return x }
+          func useFn() int { return oldFn(1) }
+          func copyLoop() {}
+    - name: go rename twice; second run changes nothing
+      include_role: {name: ast_refactor}
+      vars:
+        root: '{{ tmp.path }}'
+        op: rename
+        path: a.go
+        symbol: oldFn
+        to: newFn
+      loop: [1, 2]
+    - assert:
+        that:
+          - "'func newFn(x int) int' in lookup('file', tmp.path ~ '/a.go')"
+          - "'return newFn(1)' in lookup('file', tmp.path ~ '/a.go')"
+          - not _ast_refactor_cmd.changed
+        fail_msg: "ast_refactor go rename smoke failed"
+
+    - name: go move twice; second run changes nothing
+      include_role: {name: ast_refactor}
+      vars:
+        root: '{{ tmp.path }}'
+        op: move
+        path: a.go
+        symbol: copyLoop
+        to: moved.go
+      loop: [1, 2]
+    - assert:
+        that:
+          - "'func copyLoop()' in lookup('file', tmp.path ~ '/moved.go')"
+          - "'func copyLoop()' not in lookup('file', tmp.path ~ '/a.go')"
+          - not _ast_refactor_cmd.changed
+        fail_msg: "ast_refactor go move smoke failed"
+
+    - name: invalid op fails spec validation
+      block:
+        - include_role: {name: ast_refactor}
+          vars: {root: '{{ tmp.path }}', op: not_a_real_op, path: src.py}
+        - set_fact: {spec_failed: false}
+      rescue:
+        - set_fact: {spec_failed: true}
+    - assert:
+        that: spec_failed
+        fail_msg: invalid op must fail
+  always:
+    - file: {path: '{{ tmp.path }}', state: absent}

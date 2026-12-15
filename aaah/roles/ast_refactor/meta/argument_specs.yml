@@ -1,0 +1,62 @@
+argument_specs:
+  main:
+    short_description: Refactor Python, Go, or JS/TS code across the project using AST tools.
+    description:
+      - Unified AST refactoring role supporting Python (rope), Go (gopls/go fix/go-decl),
+        and TypeScript/JavaScript.
+      - Infers the target language from path or accepts an explicit lang override.
+      - Supports --check mode and reports Changed 0 on a second run.
+    options:
+      op:
+        type: str
+        required: true
+        choices:
+          - rename
+          - move
+          - move_file
+          - inline
+          - signature
+          - extract
+          - imports
+          - use_function
+          - local_to_field
+          - introduce_factory
+          - modernize
+        description: The refactoring operation to run.
+      path:
+        type: str
+        required: true
+        description: Source file path (or directory/package pattern for Go modernize/imports).
+      lang:
+        type: str
+        required: false
+        description: Optional language override (python, golang, or typescript).
+      root:
+        type: str
+        required: false
+        description: Project or module root directory. Defaults to the current directory.
+      symbol:
+        type: str
+        required: false
+        description: Symbol name (func, Class.method, func:var, Class.method:var, Type.Field).
+      to:
+        type: str
+        required: false
+        description: New name (rename, extract, introduce_factory), target file/dir (move, move_file), or mode (imports).
+      lines:
+        type: str
+        required: false
+        description: 1-based line, line:col, or start-end range for extract (e.g. "10-15").
+      params:
+        type: dict
+        required: false
+        description: Parameter edits for Python signature (add, remove, reorder).
+      expr:
+        type: str
+        required: false
+        description: Optional expression text inside lines for Go extraction.
+      docs:
+        type: bool
+        required: false
+        default: false
+        description: Also update docstrings and comments on Python rename/move_file.

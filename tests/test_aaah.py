@@ -318,11 +318,9 @@ class TestAaahContract(unittest.TestCase):
             pr = _run(["--roles"], cwd)
             self.assertEqual(pr.returncode, 0, pr.stdout + pr.stderr)
             for role_name in (
-                "go_move",
-                "go_refactor",
-                "go_restructure",
-                "py_refactor",
-                "py_restructure",
+                "aider_edit",
+                "ast_refactor",
+                "ast_restructure",
                 "text_replace",
             ):
                 self.assertIn(f"`{role_name}`", pr.stdout)
@@ -341,7 +339,7 @@ class TestAaahContract(unittest.TestCase):
             p_py = _run(
                 [],
                 cwd,
-                stdin="- py_refactor: {op: move, path: src.py, symbol: helper, to: pkg/dst.py}\n",
+                stdin="- ast_refactor: {op: move, path: src.py, symbol: helper, to: pkg/dst.py}\n",
             )
             self.assertEqual(p_py.returncode, 0, p_py.stdout + p_py.stderr)
             self.assertEqual(p_py.stdout.strip(), "changed 1, ok 0, skipped 0, failed 0")
