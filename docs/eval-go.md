@@ -452,9 +452,12 @@ Measured on fresh workdirs with `aaah` v0.5.1 and the new task set
 | Turns | 20 | 20 | 20 |
 | Wall (s) | 418 | 422 | 397 |
 
-All three arms pass 4/4. `aaah` is level with bash on edits and turns (20 each),
-slightly below it on tools (18 vs 19), and far below `builtin-tools` on edits
-and tools. Wall ran under parallel CPU load and is indicative only.
+All three arms pass 4/4 and tie at 20 turns (per-chore turns differ: `aaah`
+7/4/5/4, bash 5/6/4/5, builtin 5/5/4/6). Under the same round-trip metric the
+1017 baselines were Go bash 33 and builtin 29, so the metric does separate arms;
+1214 simply converged on Go. `aaah` is level with bash on edits (8), slightly
+below it on tools (18 vs 19), and far below `builtin-tools` on edits and tools.
+Wall ran under parallel CPU load and is indicative only.
 
 The G3 grader now checks that both `{{ .Method }}` and `{{ .Path }}` appear in
 the section instead of requiring them adjacent; all three arms pass under that

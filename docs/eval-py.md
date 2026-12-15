@@ -449,8 +449,10 @@ checked.
 All three arms pass 4/4 with zero failed batches. `aaah` uses the fewest turns
 (30 vs 34 and 32), two fewer tools than bash and far fewer than
 `builtin-tools`, but one more edit (9 vs 8) and is slightly slower.
-`builtin-tools` needs about twice the edits and tools. Wall ran under parallel
-CPU load and is indicative only.
+`builtin-tools` needs about twice the edits and tools. Under the same
+round-trip metric the 1017 baselines were Python bash 54 and builtin 60; the
+old 9/6 counts were raw `assistant_message` items. Wall ran under parallel CPU
+load and is indicative only.
 
 ## Current Arm A Results (gemini-4-carbon, `thought_level: low`)
 
