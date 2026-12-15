@@ -19,7 +19,20 @@ imperative, non-idempotent, unvalidated before writing, and leave partial edits
 on disk when a match fails halfway through.
 
 `aaah` replaces ad-hoc inline scripts with one planned, pre-validated,
-idempotent Ansible task batch per chore.
+idempotent Ansible task batch per chore. It builds on existing Ansible modules
+(`copy`, `file`, etc.) that frontier models already know and were trained on,
+plus a small set of source-code roles we had to add:
+
+- **`text_replace`**: exact byte-substring edits (with `replace_all`,
+  pre-write syntax checks, import autofix, and undo) instead of regex
+  `replace`.
+- **`aider_edit`**: patch-style multi-line edits using Aider `SEARCH/REPLACE`
+  blocks (zero JSON escaping, zero unified-diff indent shift or `@@` count
+  traps, CRLF and EOF safe).
+- **AST refactoring roles**: project-wide renames, moves, extracts, imports,
+  and pattern rewrites for Python (`py_refactor`, `py_restructure` via `rope`)
+  and Go (`go_move`, `go_refactor`, `go_restructure` via `gopls`, `gofmt -r`,
+  and `rf`).
 
 ## Install
 
