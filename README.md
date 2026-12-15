@@ -37,19 +37,10 @@ pip3 install 'aaah[golang]'
 
 ### Go Tools
 
-The Go AST roles use `gopls`, `goimports`, and `rf`. Install them once into a
-directory on `PATH` (for example `~/.local/bin`):
-
-```bash
-GOBIN=$HOME/.local/bin go install golang.org/x/tools/gopls@latest
-GOBIN=$HOME/.local/bin go install golang.org/x/tools/cmd/goimports@latest
-GOBIN=$HOME/.local/bin go install rsc.io/rf@latest
-command -v gopls goimports rf
-```
-
-If a binary is missing, the roles fall back to `go run ...@version` (~1s extra
-per call). Running `aaah --init golang` in a terminal checks for these tools
-and offers to install any missing ones.
+The Go AST roles use `gopls`, `goimports`, and `rf`. When you run `aaah --init`
+in a Go repository (or `aaah --init golang`), `aaah` checks for any missing
+tools and prompts you to install them. If a tool is left uninstalled, the roles
+fall back to `go run ...@version` (~1s extra per call).
 
 ## Using `aaah` on the Terminal (Without Agents)
 
