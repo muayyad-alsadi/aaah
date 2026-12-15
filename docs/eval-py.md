@@ -384,7 +384,7 @@ Collect these metrics for every `(chore, arm)` run from git state, grader output
 | `upstream_tests_ok` | `1` if `python3 -m unittest discover -s tests` exits `0` |
 | `edit_calls` | Number of file-authoring calls (`aaah` invocations in Arm A, bash edit commands in Arm B, `write_file`/`edit_file` calls in Arm C) |
 | `total_tool_calls` | Total tool invocations by the subagent |
-| `assistant_turns` | Assistant model steps until completion: one step per contiguous tool-call batch, plus one for the final response. Counting raw `assistant_message` items is not fair: newer providers record intermediate narration as `reasoning` items, so that count collapses to one per run. Older tables in this document use the raw message count. |
+| `assistant_turns` | Model round trips until completion: one turn per contiguous tool-call batch, plus one for the final response. Each turn resends history and tool schemas and may miss prompt cache (see `docs/rationale.md`). Counting raw `assistant_message` items is not fair: newer providers record intermediate narration as `reasoning` items, so that count collapses to one per run. Older tables in this document use the raw message count. |
 | `wall_seconds` | Elapsed wall time from delegation start to finish |
 | `failed_edit_calls` | Edit tool or `aaah` invocations that returned non-zero or failed validation |
 | `trap_count` | Count of `T1`–`T9` events in the run transcript |
@@ -409,7 +409,7 @@ Collect these metrics for every `(chore, arm)` run from git state, grader output
    (`opencode-go/deepseek-v4.1-flash`, `variant: low`, 1214 snapshot). Never
    run them again. Compare Arm A against these rows:
 
-   | Arm | Pass | Tools | Edits | Steps | Wall (s) |
+   | Arm | Pass | Tools | Edits | Turns | Wall (s) |
    | --- | ---: | ---: | ---: | ---: | ---: |
    | `bash-python` | 4/4 | 37 | 8 | 34 | 360 |
    | `builtin-tools` | 4/4 | 77 | 46 | 32 | 377 |
@@ -428,7 +428,7 @@ Measured on fresh workdirs with `aaah` v0.5.1 and the new task set. Each Arm A
 workdir ran `aaah --init python`; the generated `AGENTS.md` was reread and
 checked.
 
-| Chore | Pass | Failed batches | aaah batches | Tools | Steps | Wall (s) |
+| Chore | Pass | Failed batches | aaah batches | Tools | Turns | Wall (s) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | P1 | 1 | 0 | 3 | 10 | 10 | 128.6 |
 | P2 | 1 | 0 | 3 | 13 | 8 | 115.1 |
@@ -443,10 +443,10 @@ checked.
 | Pass | 4/4 | 4/4 | 4/4 |
 | Edits (batches) | 9 | 8 | 46 |
 | Tools | 35 | 37 | 77 |
-| Steps | 30 | 34 | 32 |
+| Turns | 30 | 34 | 32 |
 | Wall (s) | 399 | 360 | 377 |
 
-All three arms pass 4/4 with zero failed batches. `aaah` uses the fewest steps
+All three arms pass 4/4 with zero failed batches. `aaah` uses the fewest turns
 (30 vs 34 and 32), two fewer tools than bash and far fewer than
 `builtin-tools`, but one more edit (9 vs 8) and is slightly slower.
 `builtin-tools` needs about twice the edits and tools. Wall ran under parallel
@@ -481,5 +481,5 @@ raw text, so a removal test such as
 re-graded under that rule.
 
 This older section counts raw `assistant_message` items. The 1214 tables above
-use model steps (tool batches plus final response), which are comparable across
+count model round trips (tool batches plus final response), which are comparable across
 model snapshots.

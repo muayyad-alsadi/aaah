@@ -60,6 +60,57 @@ bash to modify files. The research proves that models thrive on
 well-trained, composable primitives and minimal prompts—not large custom
 tool catalogs.
 
+## Why Turns (Round Trips) Matter
+
+A tool-using agent loop is a series of round trips between the model server and
+the client:
+
+1. The client sends the prompt, the chat history, and the list of available
+   tools with their parameter schemas.
+2. The model returns a request to call one or more tools.
+3. The client runs the tools. It appends the tool output to the chat history
+   and resends the entire history.
+4. The model reads the new history and returns its next response.
+
+Each round trip has a cost that does not depend on the size of the edit:
+
+- **Input ingestion.** The server reads the prompt, history, system
+  instructions, and every tool schema again. More history means more input
+  tokens and more time to first token.
+- **Cache uncertainty.** Providers try to reuse computed prompt state (prompt
+  cache). A cache hit needs the same prefix to reach the same routing or shard.
+  Routing rules are not under the client's control, so a round trip may miss
+  cache and pay full prefill cost. More turns give more chances to miss.
+- **Output and network latency.** Every turn adds model time, transport
+  latency, and client work. A small edit in the 15th turn costs the same
+  network round trip as a large edit in the 1st.
+- **Decision overhead.** Each turn is a new decision point. A model can stall,
+  repeat work, or drift from the plan in any turn.
+
+This is why a harness should reduce the number of turns, not only the tokens in
+one turn:
+
+- **Plan many file changes in one tool call.** An Ansible task list carries
+  creates, edits, moves, and deletes together. A shell heredoc with inline
+  Python does the same when the agent chooses that path. Both stop serial
+  single-file edits from becoming one turn each.
+- **Validate before write.** A syntax error caught before disk saves the
+  review-and-retry round trip, not just a test run.
+- **Be idempotent and print a small summary.** A compact `changed N, ok N,
+  skipped 0, failed 0` line lets the model stop after one verification. A long
+  log adds history tokens to every later turn.
+- **Keep prompts and tool schemas small.** Tool schemas and instructions are
+  sent on every round trip. Long `AGENTS.md` text and unused tool definitions
+  cost input tokens on every turn of the session.
+- **Avoid forced discovery turns.** When the instructions already list the
+  roles and their vars, the agent does not need a `--roles` or `--help` round
+  trip to learn them.
+
+Fewer turns also reduce the chance of cache misses and of repeated work. Turn
+count (model round trips, measured as tool-call batches plus the final
+response) is therefore a primary metric in the evaluation, next to pass rate,
+tool calls, and wall time.
+
 ## Lessons from Production Agent Sessions
 
 Audits of real multi-file coding sessions (`fs-relay` `macos-server`: 30
