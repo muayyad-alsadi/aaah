@@ -1,61 +1,29 @@
 # aaah — Ansible as a Harness
 
 `aaah` wraps `ansible-core` into a fast, atomic file-editing, validation, and
-AST refactoring harness for AI coding agents.
+AST refactoring harness for AI coding agents — and works just as well directly
+in your terminal.
 
 ## Background
 
-Several people independently noted that allowing a coding agent to write code is more effective than giving it tools. Giving it a `bash` shell and it will beat purpose-built harnesses.
+Several teams independently found that giving a coding agent a `bash` shell
+beats large custom toolboxes:
 
-- [Freehand, bash-only harness by microsoft](https://arxiv.org/html/2612.02442v1)
-- [Is Bash All You Need?](https://arxiv.org/html/2609.11999v1)
-- [I deleted 90% of my harness (And It Got Better) — Philipp Schmid, Google DeepMind](https://www.youtube.com/watch?v=AnUH-wLTizU)
+- [Freehand: The Bitter Lesson Comes to Agent Harnesses](https://arxiv.org/html/2612.02442v1) (Microsoft Research)
+- [Is Bash All You Need?](https://arxiv.org/html/2609.11999v1) (Microsoft & CMU)
+- [I deleted 90% of my harness (And It Got Better)](https://www.youtube.com/watch?v=AnUH-wLTizU) (Philipp Schmid, Google DeepMind)
 
-The motto was give your harness a computer to work on not a set of tools to play with. buf if you look closely you would see the agent is actually inlining a python code 
+Look closely at what agents do inside a bash-only harness: they keep writing
+throwaway `python3 <<'PY'` scripts to edit files. Those ad-hoc scripts are
+imperative, non-idempotent, unvalidated before writing, and leave partial edits
+on disk when a match fails halfway through.
 
-```bash
-python3 <<'PY'
-# ...
-PY
-```
-
-and that rings a bell. What is better than crafting Python code on the fly?
-
-## Why `aaah`?
-
-Built-in agent file tools write raw text to disk without syntax checks,
-idempotency checks, or AST-aware refactoring. `aaah` gives agents one
-consistent CLI across harnesses:
-
-- **Pre-write validation:** validate `.py` (`py_compile`), `.go` (`gofmt -e`),
-  JSON, or XML before replacing the target file. Failed checks roll back before
-  touching disk, catching syntax errors before tests run.
-- **In-process `text_replace`:** atomic byte-for-byte edits that fail loudly
-  on 0 or 2+ matches and print indent-shift hints.
-- **AST refactoring roles:**
-  - Python (default, via `rope`): `py_refactor`, `py_restructure`.
-  - Go (optional `[golang]`, via `gopls`, `gofmt -r`, `rsc.io/rf`):
-    `go_move`, `go_refactor`, `go_restructure`.
-- **Automatic idempotency verification:** every run applies, then reruns
-  `--check` in the same warm process and fails if anything still changes
-  (`--no-verify` to opt out).
-- **Token-minimal output (`agent_md`):** one explicit summary line
-  (`changed N, ok N, skipped 0, failed 0`) on clean runs; full task log
-  only on errors, skips, diffs, or warnings.
-- **Named raw blocks (`<<< @name` … `>>> @name`):** embed multi-line or
-  quote-heavy payloads without JSON escaping, bound to any key via
-  `"@key": "name"`.
-- **Cheap retry on failure:** failed batches and undo snapshots stay in
-  external state (`aaah --retry --from-failed`, `aaah undo`).
-- Save round trips and tokens.
-
-It's important because blind edits will bite you after 20 minutes of CI unittests! While with this tool, the agent would know directly it missed up.
-
-Another Aspect is that tool calling is expensive (under the hood a single tool call involves multiple rounds between the LLM and its agent)
+`aaah` replaces ad-hoc inline scripts with one planned, pre-validated,
+idempotent Ansible task batch per chore.
 
 ## Install
 
-Python support is included by default:
+Python support (core + `rope` AST refactoring) is included by default:
 
 ```bash
 pip3 install aaah
@@ -67,11 +35,10 @@ With Go support (`go` and `gofmt` must be on `PATH`):
 pip3 install 'aaah[golang]'
 ```
 
-## Go Tools
+### Go Tools
 
-The Go roles call three external tools. Install them once into a
-directory that is on `PATH` (for example `~/.local/bin`) and call the
-binaries directly:
+The Go AST roles use `gopls`, `goimports`, and `rf`. Install them once into a
+directory on `PATH` (for example `~/.local/bin`):
 
 ```bash
 GOBIN=$HOME/.local/bin go install golang.org/x/tools/gopls@latest
@@ -80,53 +47,199 @@ GOBIN=$HOME/.local/bin go install rsc.io/rf@latest
 command -v gopls goimports rf
 ```
 
-If a tool is missing, the roles fall back to `go run ...@version`. That
-fallback costs about one second per call. Install the binaries once per
-host to keep each edit fast.
+If a binary is missing, the roles fall back to `go run ...@version` (~1s extra
+per call). Running `aaah --init golang` in a terminal checks for these tools
+and offers to install any missing ones.
 
-## Quick Start
+## Using `aaah` on the Terminal (Without Agents)
+
+You can pipe JSONL batches directly to `aaah` from bash, run dry runs with
+diffs, retry from a failed task, or undo the last batch:
 
 ```bash
-# Wire AGENTS.md and docs/agents/ansible.md in a target repo (auto-detects go.mod or python)
-aaah --init
-aaah --init golang
+# Planned one-shot batch: create, multi-line Aider edit, substring edit, AST rename, delete
+aaah <<'JSONL'
+<<< @b
+pkg/cli.py
+<<<<<<< SEARCH
+    return err
+=======
+    return f"build: {err}"
+>>>>>>> REPLACE
+>>> @b
+{"copy": {"dest": "docs/note.md", "content": "# Note\n"}}
+{"aider_edit": {"@blocks": "b"}}
+{"text_replace": {"edits": [{"path": "README.md", "old_text": "v1", "new_text": "v2"}]}}
+{"py_refactor": {"op": "rename", "path": "pkg/cli.py", "symbol": "run_build:out", "to": "out_path", "docs": true}}
+{"file": {"path": "tmp/old.txt", "state": "absent"}}
+JSONL
 
-# List bundled and project-local roles
-aaah --roles
+# Preview changes without writing
+aaah --check --diff <<'JSONL'
+{"text_replace": {"edits": [{"path": "README.md", "old_text": "v1", "new_text": "v2"}]}}
+JSONL
 
-# Planned one-round-trip Ansible task list (auto-validated + verified idempotent)
-aaah <<'YML'
-- copy:
-    dest: notes.py
-    force: false
-    content: !unsafe |2
-      PORT = 8080
-- text_replace:
-    autofix: true
-    edits:
-      - path: app.py
-        old_text: 'return err'
-        new_text: 'return f"error: {err}"'
-- include_role: {name: py_refactor}
-  vars: {op: rename, path: app.py, symbol: 'run:out', to: output_path}
-- file: {path: tmp/old.txt, state: absent}
-YML
-
-# Resume a failed batch from the failed task
+# Resume a failed batch from the failed task (state is saved outside the repo)
 aaah --retry --from-failed
+
+# List or revert the most recent batch
+aaah undo --list
+aaah undo
+
+# List bundled and project-local roles, or run a standard playbook file
+aaah --roles
+aaah site.yml
 ```
 
-## Target Project Docs
+## Using `aaah` with Coding Agents
 
-Copy the matching files from `docs/templates/<lang>/` into your target repository:
+### 1. One-shot prompt (try it without editing your repo)
 
-| Language | Put in `AGENTS.md` | Put in `docs/agents/ansible.md` |
-|---|---|---|
-| Python | [docs/templates/python/agents-section.md](docs/templates/python/agents-section.md) | [docs/templates/python/ansible.md](docs/templates/python/ansible.md) |
-| Go | [docs/templates/golang/agents-section.md](docs/templates/golang/agents-section.md) | [docs/templates/golang/ansible.md](docs/templates/golang/ansible.md) |
+Point any coding agent at the bundled `agents-section.md` template for your
+language:
 
-## Rationale & Plan
+```markdown
+We have installed `aaah` agent tooling into `~/.local/bin/aaah`, use it for the next task
+
+read PATH/TO/AGENTS-SECTION.md
+```
+
+Template paths inside this repo (or your installed package):
+- Python: [docs/templates/python/agents-section.md](docs/templates/python/agents-section.md)
+- Go: [docs/templates/golang/agents-section.md](docs/templates/golang/agents-section.md)
+
+### 2. Wire it permanently into a project (`aaah --init`)
+
+Run `aaah --init` in the root of your repository. It updates `AGENTS.md` and
+creates `docs/agents/ansible.md` idempotently using `aaah` itself:
+
+```bash
+# Auto-detects go.mod -> golang, otherwise python
+aaah --init
+
+# Or select the language explicitly
+aaah --init golang
+aaah --init python
+```
+
+Then start or refresh your agent session with one short message:
+
+```text
+we have installed updated `aaah` agent tooling, read AGENTS.md and respond with understood
+```
+
+## Why Not `ansible-playbook /dev/stdin`?
+
+Running stock `ansible-playbook /dev/stdin` looks simple on paper, but hits
+several immediate traps for coding agents:
+
+| Trap in `ansible-playbook /dev/stdin` | What `aaah` adds |
+| --- | --- |
+| **`playbook_dir` becomes `/dev`.** Relative paths, local roles, and file lookups break because Ansible resolves relative to `/dev/stdin`. | Materializes stdin outside the repo while keeping `cwd` as the working directory. |
+| **Verbose ASCII output burns tokens.** Stock Ansible prints multi-screen play banners and per-task JSON on every call. | `agent_md` callback emits one BPE-friendly line (`changed N, ok N, skipped 0, failed 0`) on clean runs; full logs appear only on errors, skips, diffs, or warnings. |
+| **High retry cost.** When `/dev/stdin` fails on task 4 of 6, stdin is gone and the agent must re-emit thousands of output tokens. | Saves the batch in external state (`$XDG_STATE_HOME/aaah`) so `aaah --retry --from-failed` resumes cheaply, and records an external `aaah undo` ring (keeping `git status` clean). |
+| **YAML header and escaping traps.** Needs `- hosts: localhost`, `connection: local`, `!unsafe`, `|2`, and unquoted `: ` / `{{ }}` workarounds. | Accepts concise JSONL + `<<< @name` raw blocks (`"@key": "name"`), wraps literal `{{ }}`/`${{ }}` automatically, and never requires a play header. |
+| **Slow cold startup and subprocess per edit.** Forking Python modules for every small edit adds seconds per batch. | Runs `copy`, `aider_edit`, `text_replace`, and AST roles in-process, caches Ansible startup work (`aaah_workarounds.py`), and uses a warm local daemon with `inotify` auto-exit. |
+| **No automatic idempotency or syntax gate.** Broken code reaches disk and is caught minutes later in tests or CI. | Auto-validates `.py`, `.go`, `.json`, `.yml`, `.xml`, `.svg`, and `.ini` before atomic write, then runs an in-process `--check` verification pass (`exit 2` on drift). |
+
+## Why Custom Roles Instead of Stock `replace` or `patch`?
+
+Stock Ansible text modules were designed for config files, not source code:
+
+- **`ansible.builtin.replace`** uses regexes (code characters like `()`, `[]`,
+  `{}`, `.`, `*`, `\`, `$` break or expand `\1` backreferences), exits `ok`
+  silently on a 0-match typo, and rewrites every match without warning.
+- **`lineinfile` / `blockinfile`** are single-line regex or inject
+  `# BEGIN ANSIBLE MANAGED BLOCK` comments into source files.
+- **`ansible.posix.patch`** requires a separate `.patch` file (`src:`), fails
+  frequently on LLM `@@ -a,b +c,d @@` line-count arithmetic, drops
+  `.orig`/`.rej` clutter on failure, bypasses pre-write syntax checks and
+  `aaah undo`, and unified diffs add a leading ` ` prefix that shifts
+  Python/YAML/Go indentation.
+- **No name collisions, one obvious way:** Rather than overriding `patch`
+  (which collides with agents' `ansible.posix.patch` training) or overloading
+  one task with conflicting flags (`replace_all` vs multi-line blocks), `aaah`
+  provides two orthogonal literal-edit tasks plus language AST roles:
+  - **`aider_edit`** (`@blocks`, `autofix`?): full-line Aider
+    `SEARCH/REPLACE` blocks with the file path above each block. Zero JSON
+    escaping, zero leading-space shift, empty `SEARCH` creates a file, empty
+    `REPLACE` deletes lines, and CRLF + EOF line endings are preserved.
+  - **`text_replace`** (`edits: [{path, old_text, new_text, replace_all?}]`,
+    `autofix`?): exact byte-substring edits for short inline replacements,
+    `replace_all: true`, or files containing literal conflict markers.
+  - **AST refactoring roles**: Python (`py_refactor`, `py_restructure` via
+    `rope`) and Go (`go_move`, `go_refactor`, `go_restructure` via `gopls`,
+    `gofmt -r`, `rsc.io/rf`) update all callers and imports across the project.
+
+See [docs/traps.md](docs/traps.md) for the full breakdown.
+
+## Evaluation Results
+
+We evaluated `aaah` (Arm A) against inline bash/`python3 <<'PY'` scripts
+(Arm B) and built-in `write_file`/`edit_file` tools (Arm C) across four
+multi-file chores each on two real open-source repositories, using low-effort
+models to expose every harness trap.
+
+### Go (`go-chi/chi` v5.5.0, chores G1–G4 — [docs/eval-go.md](docs/eval-go.md))
+
+| Model | Metric | `aaah` (Arm A) | `bash-python` (Arm B) | `builtin-tools` (Arm C) |
+| --- | --- | ---: | ---: | ---: |
+| `deepseek-v4.1-flash` (low) | Pass | **4/4** | 3/4 | 3/4 |
+| `deepseek-v4.1-flash` (low) | Edit calls | **7** | 11 | 37 |
+| `deepseek-v4.1-flash` (low) | Total tools | **31** | 43 | 79 |
+| `deepseek-v4.1-flash` (low) | Turns | **8** | 9 | 13 |
+| `gemini-4-carbon` (low) | Pass | 4/4 | 4/4 | 4/4 |
+| `gemini-4-carbon` (low) | Edit calls | 9 | 4 | 28 |
+| `gemini-4-carbon` (low) | Total tools | 50 | 42 | 68 |
+| `gemini-4-carbon` (low) | Turns | **4** | **4** | 13 |
+
+### Python (`Python-Markdown` 3.11.4, chores P1–P4 — [docs/eval-py.md](docs/eval-py.md))
+
+| Model | Metric | `aaah` (Arm A) | `bash-python` (Arm B) | `builtin-tools` (Arm C) |
+| --- | --- | ---: | ---: | ---: |
+| `deepseek-v4.1-flash` (low) | Pass | 4/4 | 4/4 | 4/4 |
+| `deepseek-v4.1-flash` (low) | Edit calls | **6** | 14 | 44 |
+| `deepseek-v4.1-flash` (low) | Total tools | **40** | 65 | 100 |
+| `deepseek-v4.1-flash` (low) | Turns | **6** | 9 | **6** |
+| `gemini-4-carbon` (low) | Pass | 4/4 | 4/4 | 4/4 |
+| `gemini-4-carbon` (low) | Edit calls | 8 | 6 | 27 |
+| `gemini-4-carbon` (low) | Total tools | **44** | 101 | 104 |
+| `gemini-4-carbon` (low) | Turns | **6** | 8 | 11 |
+
+On `deepseek-v4.1-flash` P4, `aaah`'s pre-write Python validator caught an
+indentation error before writing to disk, and the agent fixed it in the same
+turn. Across all 16 Arm A runs, zero corrupt files reached disk and zero stray
+files remained in `git status`.
+
+In a live production Go feature session (`fs-relay-router`, 22 files changed),
+`aaah` ran 11 batches for 32 file operations with **0/11 failures** (saving 21
+tool calls vs single-file edit tools) and motivated adding `aider_edit` to
+eliminate inline JSON escaping on multi-line edits.
+
+## Design Philosophy: One Obvious Way
+
+`aaah` keeps backward-compatible flags and YAML playbook support under the
+hood, but its `AGENTS.md` templates intentionally advertise **one obvious way**
+per operation:
+
+- JSONL + `<<< @name` blocks on stdin (not bare YAML).
+- Direct in-process task names (not `include_role` or `blockinfile`).
+- `aider_edit` for multi-line full-line blocks (path always in the body) and
+  `text_replace` for exact substring edits (`replace_all` lives only here).
+- Automatic `--check` and pre-write validation without advertising bypass flags
+  (`--no-verify`, `validate: false`) that tempt agents to skip checks on error.
+
+## Docs & References
 
 - [docs/rationale.md](docs/rationale.md): problem statement, research
-  backstory, and lessons learned from production runs and experiments.
-- [PLAN.md](PLAN.md): observed failure patterns and the fixes in `aaah`.
+  backstory, and lessons learned from production sessions and experiments.
+- [docs/traps.md](docs/traps.md): detailed trap analysis for `ansible-playbook`,
+  stock modules, unified diffs, whitespace, and JSONL + `<<< @name`.
+- [docs/eval-go.md](docs/eval-go.md) & [docs/eval-py.md](docs/eval-py.md):
+  reproducible benchmark specifications and scorecards.
+- [PLAN.md](PLAN.md): observed failure patterns and architecture decisions.
+- Target templates:
+  [python/agents-section.md](docs/templates/python/agents-section.md),
+  [python/ansible.md](docs/templates/python/ansible.md),
+  [golang/agents-section.md](docs/templates/golang/agents-section.md),
+  [golang/ansible.md](docs/templates/golang/ansible.md).

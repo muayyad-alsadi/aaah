@@ -506,16 +506,25 @@ def _prepare_tasks(
     def prepare_task(node: dict[object, object], scope_has_vars: bool) -> bool:
         task_has_vars = scope_has_vars or _has_vars_decl(node)
         tr = node.get("text_replace")
+        if wrap_var is not None and isinstance(tr, dict):
+            if isinstance(tr.get("edits"), list):
+                for edit in tr["edits"]:
+                    if isinstance(edit, dict):
+                        for field in ("old_text", "new_text"):
+                            if isinstance(edit.get(field), str):
+                                edit[field] = wrap_var(edit[field])
+            else:
+                for field in ("old_text", "new_text"):
+                    if isinstance(tr.get(field), str):
+                        tr[field] = wrap_var(tr[field])
+        ae = node.get("aider_edit")
         if (
             wrap_var is not None
-            and isinstance(tr, dict)
-            and isinstance(tr.get("edits"), list)
+            and isinstance(ae, dict)
+            and isinstance(ae.get("blocks"), str)
+            and _needs_literal_copy(ae["blocks"], task_has_vars)
         ):
-            for edit in tr["edits"]:
-                if isinstance(edit, dict):
-                    for field in ("old_text", "new_text"):
-                        if isinstance(edit.get(field), str):
-                            edit[field] = wrap_var(edit[field])
+            ae["blocks"] = wrap_var(ae["blocks"])
 
         for ckey in _COPY_KEYS:
             cp = node.get(ckey)

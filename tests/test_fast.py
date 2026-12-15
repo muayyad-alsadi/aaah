@@ -516,6 +516,161 @@ class TestIndentRepair(unittest.TestCase):
         self.assertIn("cannot set both content and @content", str(cm_both.exception))
 
 
+class TestAiderEdit(unittest.TestCase):
+    def test_multi_file_consecutive_blocks_idempotent_and_undo(self) -> None:
+        from aaah.fast import apply_undo, run_aider_edit_batch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            f1 = root / "a.py"
+            f2 = root / "b.py"
+            f1.write_text("def f():\n    x = 1\n    y = 2\n    return x + y\n", encoding="utf-8")
+            f2.write_text("val = 'old'\n", encoding="utf-8")
+
+            blocks = (
+                f"`{f1}`\n"
+                "```python\n"
+                "<<<<<<< SEARCH\n"
+                "    x = 1\n"
+                "=======\n"
+                "    x = 10\n"
+                ">>>>>>> REPLACE\n"
+                "```\n"
+                "<<<<<<<\n"
+                "    y = 2\n"
+                "=======\n"
+                "    y = 20\n"
+                ">>>>>>>\n"
+                f"**{f2}**\n"
+                "<<<<<<< SEARCH\n"
+                "val = 'old'\n"
+                "=======\n"
+                "val = 'new'\n"
+                ">>>>>>> REPLACE\n"
+            )
+            os.environ["AAAH_STATE_DIR"] = str(root / ".state")
+            try:
+                res1 = run_aider_edit_batch(blocks, mode="apply", show_diff=True)
+                self.assertEqual(res1["changed"], 3)
+                self.assertEqual(
+                    f1.read_text(encoding="utf-8"),
+                    "def f():\n    x = 10\n    y = 20\n    return x + y\n",
+                )
+                self.assertEqual(f2.read_text(encoding="utf-8"), "val = 'new'\n")
+
+                res2 = run_aider_edit_batch(blocks, mode="check")
+                self.assertEqual(res2["changed"], 0)
+
+                restored = apply_undo(cwd=root)
+                self.assertEqual(len(restored), 2)
+                self.assertEqual(
+                    f1.read_text(encoding="utf-8"),
+                    "def f():\n    x = 1\n    y = 2\n    return x + y\n",
+                )
+                self.assertEqual(f2.read_text(encoding="utf-8"), "val = 'old'\n")
+            finally:
+                os.environ.pop("AAAH_STATE_DIR", None)
+
+    def test_empty_search_create_and_empty_replace_delete(self) -> None:
+        from aaah.fast import FastEditError, run_aider_edit_batch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            created = root / "sub" / "new.py"
+            existing = root / "keep.py"
+            existing.write_text("a = 1\nb = 2\nc = 3\n", encoding="utf-8")
+
+            blocks = (
+                f"{created}\n"
+                "<<<<<<< SEARCH\n"
+                "=======\n"
+                "x = 42\n"
+                ">>>>>>> REPLACE\n"
+                f"{existing}\n"
+                "<<<<<<< SEARCH\n"
+                "b = 2\n"
+                "=======\n"
+                ">>>>>>> REPLACE\n"
+            )
+            res1 = run_aider_edit_batch(blocks, mode="apply")
+            self.assertEqual(res1["changed"], 2)
+            self.assertEqual(created.read_text(encoding="utf-8"), "x = 42\n")
+            self.assertEqual(existing.read_text(encoding="utf-8"), "a = 1\nc = 3\n")
+
+            res2 = run_aider_edit_batch(blocks, mode="check")
+            self.assertEqual(res2["changed"], 0)
+
+            # Empty SEARCH on existing file with different content must fail.
+            conflict = f"{created}\n<<<<<<< SEARCH\n=======\nx = 99\n>>>>>>> REPLACE\n"
+            with self.assertRaises(FastEditError):
+                run_aider_edit_batch(conflict, mode="apply")
+
+    def test_crlf_preservation_and_no_trailing_newline_eof(self) -> None:
+        from aaah.fast import run_aider_edit_batch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            crlf_file = root / "win.txt"
+            crlf_file.write_bytes(b"line1\r\nline2\r\nline3\r\n")
+            eof_file = root / "noeol.txt"
+            eof_file.write_bytes(b"alpha\nbeta")
+
+            blocks = (
+                f"{crlf_file}\n"
+                "<<<<<<< SEARCH\n"
+                "line2\n"
+                "=======\n"
+                "LINE2\n"
+                ">>>>>>> REPLACE\n"
+                f"{eof_file}\n"
+                "<<<<<<< SEARCH\n"
+                "beta\n"
+                "=======\n"
+                "BETA\n"
+                ">>>>>>> REPLACE\n"
+            )
+            res1 = run_aider_edit_batch(blocks, mode="apply")
+            self.assertEqual(res1["changed"], 2)
+            self.assertEqual(crlf_file.read_bytes(), b"line1\r\nLINE2\r\nline3\r\n")
+            self.assertEqual(eof_file.read_bytes(), b"alpha\nBETA")
+
+            res2 = run_aider_edit_batch(blocks, mode="check")
+            self.assertEqual(res2["changed"], 0)
+
+    def test_error_cases_and_atomic_validation_rollback(self) -> None:
+        from aaah.fast import FastEditError, run_aider_edit_batch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            f1 = root / "ok.py"
+            f2 = root / "bad.py"
+            f1.write_text("a = 1\na = 1\n", encoding="utf-8")
+            f2.write_text("x = 1\n", encoding="utf-8")
+
+            # Missing file path before first block fails.
+            with self.assertRaises(FastEditError):
+                run_aider_edit_batch("<<<<<<< SEARCH\na = 1\n=======\na = 2\n>>>>>>> REPLACE\n")
+
+            # Unbalanced marker fails cleanly.
+            with self.assertRaises(FastEditError):
+                run_aider_edit_batch(f"{f1}\n<<<<<<< SEARCH\na = 1\n=======\n=======\n>>>>>>> REPLACE\n")
+
+            # Ambiguous hunk fails (no guessing).
+            with self.assertRaises(FastEditError):
+                run_aider_edit_batch(f"{f1}\n<<<<<<< SEARCH\na = 1\n=======\na = 2\n>>>>>>> REPLACE\n")
+
+            # Atomic syntax validation rollback.
+            f1.write_text("a = 1\n", encoding="utf-8")
+            bad = (
+                f"{f1}\n<<<<<<< SEARCH\na = 1\n=======\na = 2\n>>>>>>> REPLACE\n"
+                f"{f2}\n<<<<<<< SEARCH\nx = 1\n=======\ndef broken(:\n>>>>>>> REPLACE\n"
+            )
+            with self.assertRaises(FastEditError):
+                run_aider_edit_batch(bad, mode="apply", atomic=True)
+            self.assertEqual(f1.read_text(encoding="utf-8"), "a = 1\n")
+
+
 if __name__ == "__main__":
 
     unittest.main()
+

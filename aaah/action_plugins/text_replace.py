@@ -17,6 +17,12 @@ class ActionModule(ActionBase):
         super().run(tmp, task_vars)
         args = self._task.args or {}
         edits: Any = args.get("edits")
+        if edits is None and ("old_text" in args or "old" in args):
+            single: dict[str, Any] = {}
+            for key in ("path", "old_text", "new_text", "old", "new", "validate", "replace_all"):
+                if key in args:
+                    single[key] = args[key]
+            edits = [single]
         validate = args.get("validate")
         autofix = bool(args.get("autofix", False))
         atomic = bool(args.get("atomic", False))

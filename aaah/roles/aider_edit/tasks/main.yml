@@ -1,0 +1,7 @@
+# aider_edit: see meta/argument_specs.yml.
+- name: apply Aider SEARCH/REPLACE blocks
+  aider_edit:
+    blocks: '{{ blocks }}'
+    validate: '{{ validate | default(omit) }}'
+    autofix: '{{ autofix | default(omit) }}'
+    atomic: '{{ atomic | default(omit) }}'

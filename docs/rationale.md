@@ -124,3 +124,21 @@ them prevents repeating the same mistakes:
    - Comparing candidate failure windows by exact line equality misses
      single-line typos; character-level comparison finds the intended line
      immediately.
+7. **One obvious way beats flexible options.**
+   - Advertising two ways to do the same job in `AGENTS.md` (JSONL or bare
+     YAML, direct tasks or `include_role`, `path` in JSON or in the block body,
+     `replace_all` on an overloaded task) wastes prompt tokens and creates
+     precedence and scope traps.
+   - Advertising escape hatches (`--no-verify`, `validate: false`) tempts
+     agents to bypass safety rails on error instead of fixing the edit.
+   - Keep `AGENTS.md` to one canonical path per operation while letting the
+     engine stay forgiving on minor formatting details (CRLF vs LF, EOF without
+     trailing newline, flat single-edit `text_replace`).
+8. **Respect pre-trained names and formats.**
+   - Naming a custom action `patch` collides with agents' `ansible.posix.patch`
+     training (`src:`/`strip:`). Naming it `aider_edit` activates Aider
+     `SEARCH/REPLACE` pretraining immediately with zero prose.
+   - Unlike bespoke untrained delimiters (Lesson 1), Aider `SEARCH/REPLACE` is
+     heavily trained across frontier models and avoids unified diff's leading
+     space indent shift and `@@` line-count arithmetic.
+

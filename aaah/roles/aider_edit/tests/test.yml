@@ -1,0 +1,35 @@
+# Ansible smoke test for aider_edit (full edge coverage is in tests/test_fast.py)
+- tempfile: {state: directory, suffix: aider_edit}
+  register: tmp
+- block:
+    - copy:
+        dest: '{{ tmp.path }}/a.txt'
+        content: "one\ntwo\nthree\n"
+    - name: apply Aider SEARCH/REPLACE block
+      aider_edit:
+        blocks: |
+          {{ tmp.path }}/a.txt
+          <<<<<<< SEARCH
+          two
+          =======
+          TWO
+          >>>>>>> REPLACE
+      register: a1
+    - name: second apply reports changed=false
+      aider_edit:
+        blocks: |
+          {{ tmp.path }}/a.txt
+          <<<<<<< SEARCH
+          two
+          =======
+          TWO
+          >>>>>>> REPLACE
+      register: a2
+    - assert:
+        that:
+          - a1.changed
+          - not a2.changed
+          - "lookup('file', tmp.path ~ '/a.txt') == 'one\nTWO\nthree'"
+        fail_msg: "aider_edit smoke failed"
+  always:
+    - file: {path: '{{ tmp.path }}', state: absent}

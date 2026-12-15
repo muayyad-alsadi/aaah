@@ -1,0 +1,24 @@
+argument_specs:
+  main:
+    short_description: Apply full-line Aider SEARCH/REPLACE blocks across one or more files.
+    description:
+      - Applies verbatim Aider SEARCH/REPLACE blocks with file paths on the line above each block.
+      - Exact unique match per block with automatic CRLF preservation, indent repair, pre-write validation, and undo.
+      - Empty SEARCH creates a missing file idempotently; empty REPLACE deletes matched lines.
+    options:
+      blocks:
+        type: str
+        required: true
+        description: "Aider SEARCH/REPLACE blocks (use <<< @b with \"@blocks\": \"b\" in JSONL)."
+      validate:
+        type: raw
+        required: false
+        description: Validation command with %s, or false to disable auto-validation.
+      autofix:
+        type: bool
+        required: false
+        description: Run ruff/goimports import cleanup before atomic replace.
+      atomic:
+        type: bool
+        required: false
+        description: Validate all files before committing any (all-or-nothing batch).

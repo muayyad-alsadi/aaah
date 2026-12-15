@@ -536,6 +536,25 @@ def _apply_one(
 ) -> tuple[bytes, bool]:
     if old == new:
         return text, False
+    # Preserve CRLF files when edits carry LF line endings.
+    if b"\r\n" in text and b"\r\n" not in old and b"\r\n" not in new:
+        lf_text = text.replace(b"\r\n", b"\n")
+        out_lf, changed = _apply_one(
+            raw_path, lf_text, old, new, label, replace_all=replace_all
+        )
+        if not changed:
+            return text, False
+        return out_lf.replace(b"\n", b"\r\n"), True
+    # Match full-line edits at EOF when the target file omits a trailing newline.
+    if old.endswith(b"\n") and old not in text and not text.endswith(b"\n"):
+        old_eof = old[:-1]
+        new_eof = new[:-1] if new.endswith(b"\n") else new
+        if old_eof and text.endswith(old_eof) and text.count(old_eof) == 1:
+            return text[: -len(old_eof)] + new_eof, True
+        if new_eof and text.endswith(new_eof) and old_eof not in text:
+            return text, False
+        if not new_eof and old_eof not in text:
+            return text, False
     cand_old, cand_new = old, new
     if old not in text:
         pair = _unescape_pair(old, new)
@@ -711,7 +730,248 @@ def run_text_replace_batch(
     }
 
 
+def _clean_aider_path(line: str) -> str:
+    s = line.strip()
+    if s.startswith("### "):
+        s = s[4:].strip()
+    if s.lower().startswith("file:"):
+        s = s[5:].strip()
+    if len(s) >= 4 and s.startswith("**") and s.endswith("**"):
+        s = s[2:-2].strip()
+    if len(s) >= 2 and s.startswith("`") and s.endswith("`"):
+        s = s[1:-1].strip()
+    return s
+
+
+def parse_aider_blocks(blocks: str) -> list[dict[str, str]]:
+    """Parse Aider SEARCH/REPLACE blocks with file paths in the body."""
+    if not isinstance(blocks, str) or not blocks.strip():
+        raise FastEditError("aider_edit: blocks is empty")
+
+    items: list[dict[str, str]] = []
+    state = "outside"
+    cur_path: str | None = None
+    open_line = 0
+    search_lines: list[str] = []
+    replace_lines: list[str] = []
+    open_markers = ("<<<<<<< SEARCH", "<<<<<<<")
+    close_markers = (">>>>>>> REPLACE", ">>>>>>>")
+
+    for lineno, raw_line in enumerate(blocks.splitlines(keepends=True), start=1):
+        st = raw_line.rstrip("\r\n").strip()
+        if state == "outside":
+            if not st or st.startswith("```"):
+                continue
+            if st in open_markers:
+                if not cur_path:
+                    raise FastEditError(
+                        f"aider_edit: line {lineno}: put the file path on the "
+                        "line before <<<<<<< SEARCH"
+                    )
+                state = "search"
+                open_line = lineno
+                search_lines = []
+                replace_lines = []
+                continue
+            if st == "=======" or st in close_markers:
+                raise FastEditError(
+                    f"aider_edit: line {lineno}: unexpected {st!r} outside block "
+                    "(use text_replace edits for files containing conflict markers)"
+                )
+            cand = _clean_aider_path(raw_line)
+            if not cand:
+                raise FastEditError(
+                    f"aider_edit: line {lineno}: invalid file path {raw_line!r}"
+                )
+            cur_path = cand
+            continue
+
+        if state == "search":
+            if st == "=======":
+                state = "replace"
+                continue
+            if st in open_markers or st in close_markers:
+                raise FastEditError(
+                    f"aider_edit: line {lineno}: unbalanced {st!r} inside SEARCH "
+                    f"opened at line {open_line} (use text_replace edits for files "
+                    "containing conflict markers)"
+                )
+            search_lines.append(raw_line)
+            continue
+
+        if st in close_markers:
+            if cur_path is None:
+                raise FastEditError(
+                    f"aider_edit: line {lineno}: missing file path for block"
+                )
+            items.append(
+                {
+                    "path": cur_path,
+                    "old": "".join(search_lines),
+                    "new": "".join(replace_lines),
+                }
+            )
+            state = "outside"
+            continue
+        if st in open_markers or st == "=======":
+            raise FastEditError(
+                f"aider_edit: line {lineno}: unbalanced {st!r} inside REPLACE "
+                f"opened at line {open_line} (use text_replace edits for files "
+                "containing conflict markers)"
+            )
+        replace_lines.append(raw_line)
+
+    if state != "outside":
+        raise FastEditError(
+            f"aider_edit: unclosed SEARCH/REPLACE block opened at line {open_line}"
+        )
+    if not items:
+        raise FastEditError("aider_edit: no SEARCH/REPLACE blocks found")
+    return items
+
+
+def _apply_aider_file_blocks(
+    original: bytes | None,
+    file_items: list[tuple[int, str, bytes, bytes]],
+) -> tuple[bytes | None, int]:
+    buf = original
+    file_changed = 0
+    for idx, rpath, old_b, new_b in file_items:
+        if not old_b:
+            if buf is not None:
+                if buf == new_b:
+                    continue
+                raise FastEditError(
+                    f"block #{idx}: {rpath}: file already exists; "
+                    "provide SEARCH lines to edit it"
+                )
+            buf = new_b
+            file_changed += 1
+            continue
+        if buf is None:
+            raise FastEditError(
+                f"block #{idx}: {rpath}: file does not exist "
+                "(use empty SEARCH block or copy to create)"
+            )
+        try:
+            buf, did = _apply_one(
+                rpath, buf, old_b, new_b, f"block #{idx}", replace_all=False
+            )
+        except FastEditError as exc:
+            raise FastEditError(f"block #{idx}: {exc}") from exc
+        if did:
+            file_changed += 1
+    return buf, file_changed
+
+
+def run_aider_edit_batch(
+
+    blocks: str,
+    *,
+    mode: str = "apply",
+    validate: str | bool | None = None,
+    autofix: bool = False,
+    atomic: bool = False,
+    show_diff: bool = False,
+) -> dict[str, Any]:
+    """Apply Aider SEARCH/REPLACE blocks with exact matching, validation, and undo."""
+    if mode not in ("check", "apply"):
+        raise FastEditError("aider_edit: invalid mode")
+    items = parse_aider_blocks(blocks)
+
+    order: list[Path] = []
+    by_file: dict[Path, list[tuple[int, str, bytes, bytes]]] = {}
+    for idx, item in enumerate(items, start=1):
+        raw_path = item["path"]
+        resolved = Path(raw_path).resolve()
+        if resolved not in by_file:
+            order.append(resolved)
+            by_file[resolved] = []
+        by_file[resolved].append(
+            (idx, raw_path, item["old"].encode("utf-8"), item["new"].encode("utf-8"))
+        )
+
+    changed_blocks = 0
+    committed_files: list[str] = []
+    diffs: list[str] = []
+    snapshots: list[tuple[Path, bytes | None]] = []
+    staged: list[tuple[Path, str, bytes | None, bytes]] = []
+
+    for path in order:
+        file_items = by_file[path]
+        raw_name = file_items[0][1]
+        existed = path.exists()
+        if existed and not path.is_file():
+            raise FastEditError(f"{raw_name}: path is not a regular file")
+        original: bytes | None = path.read_bytes() if existed else None
+        try:
+            buf, file_changed = _apply_aider_file_blocks(original, file_items)
+        except FastEditError as exc:
+            if committed_files and not atomic:
+                done_list = ", ".join(committed_files)
+                raise FastEditError(
+                    f"{exc}\n(already committed: {done_list}; retry only the failed block)"
+                ) from exc
+            raise
+
+        if file_changed == 0 or buf is None:
+            continue
+        changed_blocks += file_changed
+        if atomic:
+            staged.append((path, raw_name, original, buf))
+            continue
+        if mode == "apply":
+            path.parent.mkdir(parents=True, exist_ok=True)
+        final_buf = validate_and_write(
+            path,
+            buf,
+            validate=validate,
+            autofix=autofix,
+            raw_path=raw_name,
+            apply=(mode == "apply"),
+        )
+        if mode == "apply":
+            snapshots.append((path, original))
+            committed_files.append(raw_name)
+        if show_diff:
+            d = format_diff(raw_name, original or b"", final_buf)
+            if d:
+                diffs.append(d)
+
+    if atomic and staged:
+        validated: list[tuple[Path, str, bytes | None, bytes]] = []
+        for path, raw_name, original, buf in staged:
+            final_buf = validate_and_write(
+                path,
+                buf,
+                validate=validate,
+                autofix=autofix,
+                raw_path=raw_name,
+                apply=False,
+            )
+            validated.append((path, raw_name, original, final_buf))
+        for path, raw_name, original, final_buf in validated:
+            if mode == "apply":
+                path.parent.mkdir(parents=True, exist_ok=True)
+                _atomic_replace(path, final_buf)
+                snapshots.append((path, original))
+                committed_files.append(raw_name)
+            if show_diff:
+                d = format_diff(raw_name, original or b"", final_buf)
+                if d:
+                    diffs.append(d)
+
+    if mode == "apply" and snapshots:
+        record_undo(snapshots)
+    return {
+        "changed": changed_blocks,
+        "files": committed_files,
+        "diffs": diffs,
+    }
+
+
 _ROLE_MODS: dict[str, Any] = {}
+
 
 
 def run_role_helper(
