@@ -68,12 +68,18 @@ just publish      # build, check, and upload to PyPI (requires consent)
 - **How `aaah` differs from `ansible-playbook`:**
   - Pipe JSONL (`{...}` per line) with named raw blocks (`<<< @name` …
     `>>> @name` bound via `"@key": "name"`) on stdin.
-  - Runs `aider_edit`, `text_replace`, `copy`, `file`, `ast_refactor`, and
-    `ast_restructure` directly in-process.
+  - Runs `aider_edit`, `text_replace`, `copy`, `file`, `ast_refactor`, and `ast_restructure` directly in-process.
   - Agents SHOULD prefer Python AST tasks over rewriting files: `ast_refactor`
     (`op`: `rename`|`move`|`move_file`|`inline`|`signature`|`extract`|`imports`|`use_function`|`local_to_field`|`introduce_factory`;
     `path`, `symbol`?, `to`?, `lines`?, `params`?), `ast_restructure`
     (`pattern`, `goal`, `paths`?).
+  - Agents SHOULD prefer Go AST tasks over rewriting files: `ast_refactor`
+    (`op`: `rename`|`move`|`extract`|`imports`|`modernize`; `path`, `symbol`?,
+    `to`?, `lines`?), `ast_restructure` (`pattern`+`goal` or `script`;
+    `paths`?).
+  - Agents SHOULD prefer JS/TS AST tasks over rewriting files: `ast_refactor`
+    (`op`: `rename`|`move`|`move_file`|`extract`|`imports`; `path`, `symbol`?,
+    `to`?, `lines`?).
   - For literal edits: `aider_edit` (`@blocks`, `autofix`?) for multi-line
     Aider `SEARCH/REPLACE` blocks (file path above each block);
     `text_replace` (`edits: [{path, old_text, new_text, replace_all?}]`,
@@ -101,6 +107,8 @@ just publish      # build, check, and upload to PyPI (requires consent)
   {"aider_edit": {"@blocks": "b"}}
   {"text_replace": {"edits": [{"path": "README.md", "old_text": "v1", "new_text": "v2"}]}}
   {"ast_refactor": {"op": "rename", "path": "pkg/cli.py", "symbol": "run_build:out", "to": "out_path", "docs": true}}
+  {"ast_refactor": {"op": "rename", "path": "internal/local/file.go", "symbol": "Tree.WriteAt", "to": "writeAt"}}
+  {"ast_refactor": {"op": "rename", "path": "src/app.ts", "symbol": "buildConfig", "to": "loadConfig"}}
   JSONL
   ```
 <!-- /aaah -->
