@@ -604,6 +604,37 @@ P5's catalogs accept any valid JSON/XML shape: a top-level list or an object
 with an `extensions` array, and any XML root with 19–20 child entries that
 include `kbd` with its entry point.
 
+## Current Arm A Results (gemini-4-hydrogen, `thought_level: low`)
+
+Expanded six-chore suite (`P1`–`P6`), measured with 6 concurrent subagents per
+wave (one chore pair: Go + Python × 3 arms). Fresh workdirs, `aaah` v0.5.1,
+outcome-style prompts.
+
+| Chore | Pass | Failed batches | aaah batches | Tools | Turns | Wall (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| P1 | 1 | 0 | 3 | 9 | 4 | 71.0 |
+| P2 | 1 | 0 | 1 | 6 | 3 | 37.1 |
+| P3 | 1 | 0 | 1 | 3 | 3 | 31.9 |
+| P4 | 1 | 0 | 2 | 6 | 3 | 40.6 |
+| P5 | 1 | 0 | 4 | 11 | 5 | 91.9 |
+| P6 | 1 | 0 | 1 | 5 | 3 | 45.9 |
+| **Total** | **6/6** | **0** | **12** | **40** | **21** | **318** |
+
+### Against the frozen rows (gemini-4-hydrogen low)
+
+| Metric | Arm A | bash | builtin |
+| --- | ---: | ---: | ---: |
+| Pass | 6/6 | 6/6 | 6/6 |
+| Edits (batches) | 12 | 14 | 45 |
+| Tools | 40 | 55 | 101 |
+| Turns | 21 | 25 | 26 |
+| Wall (s) | 318 | 355 | 324 |
+
+All three arms pass 6/6 with zero failed batches. `aaah` is lowest on every
+structural metric: edits (12 vs 14 vs 45), tools (40 vs 55 vs 101), and turns
+(21 vs 25 vs 26). The controls differ by one turn (25 vs 26). Wall ran with only
+6 agents active at a time.
+
 ## Current Arm A Results (gemini-4-carbon, `thought_level: low`)
 
 | Chore | Pass | Failed batches | aaah batches | Tools | Turns | Wall (s) |

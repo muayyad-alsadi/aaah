@@ -575,6 +575,38 @@ load and is indicative only.
 The G3 grader checks that both `{{ .Method }}` and `{{ .Path }}` appear in the
 section instead of requiring them adjacent.
 
+## Current Arm A Results (gemini-4-hydrogen, `thought_level: low`)
+
+Expanded six-chore suite (`G1`–`G6`), measured with 6 concurrent subagents per
+wave (one chore pair: Go + Python × 3 arms). Fresh workdirs, `aaah` v0.5.1,
+outcome-style prompts.
+
+| Chore | Pass | Failed batches | aaah batches | Tools | Turns | Wall (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| G1 | 1 | 0 | 1 | 5 | 3 | 56.5 |
+| G2 | 1 | 0 | 1 | 5 | 3 | 58.2 |
+| G3 | 1 | 0 | 2 | 4 | 3 | 50.1 |
+| G4 | 1 | 0 | 2 | 3 | 3 | 52.1 |
+| G5 | 1 | 0 | 2 | 4 | 3 | 54.5 |
+| G6 | 1 | 0 | 1 | 4 | 3 | 54.8 |
+| **Total** | **6/6** | **0** | **9** | **25** | **18** | **326** |
+
+### Against the frozen rows (gemini-4-hydrogen low)
+
+| Metric | Arm A | bash | builtin |
+| --- | ---: | ---: | ---: |
+| Pass | 6/6 | 6/6 | 6/6 |
+| Edits (batches) | 9 | 9 | 46 |
+| Tools | 25 | 28 | 76 |
+| Turns | 18 | 17 | 21 |
+| Wall (s) | 326 | 328 | 332 |
+
+All three arms pass 6/6 with zero failed batches. `aaah` and bash tie on edits
+(9); `aaah` uses fewer tools than bash (25 vs 28) and one more turn (18 vs 17).
+Both beat `builtin-tools` on edits and tools; builtin sits between them on turns
+(21). The controls differ by 4 turns (17 vs 21). Wall ran with only 6 agents
+active at a time, so it is cleaner than the earlier 36-parallel runs.
+
 ## Current Arm A Results (gemini-4-carbon, `thought_level: low`)
 
 | Chore | Pass | Failed batches | aaah batches | Tools | Turns | Wall (s) |
