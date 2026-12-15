@@ -112,6 +112,12 @@ Template paths inside this repo (or your installed package):
 - Python: [docs/templates/python/agents-section.md](docs/templates/python/agents-section.md)
 - Go: [docs/templates/golang/agents-section.md](docs/templates/golang/agents-section.md)
 
+Then you can ask your agent
+
+> Audit this session from its start, and report if `aaah` agent tooling
+> was a net positive or a net negative
+> compared to typical harness tooling (like edit files).
+
 ### 2. Wire it permanently into a project (`aaah --init`)
 
 Run `aaah --init` in the root of your repository. It updates `AGENTS.md` and
