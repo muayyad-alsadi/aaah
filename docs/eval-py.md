@@ -29,7 +29,7 @@ Cache the pinned tarball in `/tmp/aaah-eval-cache`, create an isolated temp dire
 #!/usr/bin/env bash
 set -euo pipefail
 
-CHORE="${1:?chore id: P1|P2|P3|P4}"
+CHORE="${1:?chore id: P1|P2|P3|P4|P5|P6}"
 ARM="${2:?arm: aaah|bash-python|builtin-tools}"
 
 CACHE_DIR="/tmp/aaah-eval-cache"
@@ -130,7 +130,7 @@ Task:
 <CHORE_PROMPT>
 ```
 
-## Multi-File Chores (`P1`–`P4`)
+## Multi-File Chores (`P1`–`P6`)
 
 Each chore covers code and non-code files (`.py`, `.html`/`.jinja`, `.svg`/`.xml`, `.ini`, `.json`, `.yml`, `.md`) and requires planning across multiple files.
 
@@ -141,15 +141,15 @@ Tests planned multi-file creation, `pyproject.toml` entry points, INI config, JS
 #### Verbatim Chore Prompt (`P1`)
 
 ```text
-Add a new `mark` extension that converts `==text==` into `<mark>text</mark>`, and update config, docs, and metadata catalogs across the repository:
+Get a new `mark` extension added and the repository updated around it:
 
-1. Create `markdown/extensions/mark.py` defining `MarkExtension` (extending `markdown.extensions.Extension`) and `makeExtension(**kwargs)`. Register a `SimpleTagInlineProcessor` under `'mark'` at priority `65` matching `r'(==)(.+?)\1'`, producing `<mark>...</mark>`.
-2. Register `mark = 'markdown.extensions.mark:MarkExtension'` under `[project.entry-points.'markdown.extensions']` in `pyproject.toml`. Refresh local editable metadata so `extensions=['mark']` resolves (`python3 -c 'import setuptools.build_meta as bm; bm.prepare_metadata_for_build_editable(".")'`).
-3. Create `tests/test_syntax/extensions/test_mark.py` extending `markdown.test_tools.TestCase` with tests for basic `==hi==`, nested emphasis `==*hi*==`, escaped `\==not marked==`, and `markdown.markdown('a ==b== c', extensions=['mark'])`.
-4. Update `.coveragerc` (INI): add `docs/*` under `[run] omit` while keeping all existing entries, and add a `[report]` section with `show_missing = True` and `skip_empty = True`.
-5. Create `docs/extensions/mark.md` documenting the `mark` extension, and update `docs/extensions/index.md` to add `Mark` to the Included Extensions table (entry point `mark`, dot notation `markdown.extensions.mark`) and reference links.
-6. Create `docs/extensions/catalog.json` and `docs/extensions/catalog.xml` listing every entry point in `pyproject.toml` under `[project.entry-points.'markdown.extensions']` (including `mark`, 19 total). `catalog.json` must be a JSON object with an `"extensions"` array of `{"id": ..., "entry_point": ...}` objects. `catalog.xml` must have root `<extensions>` with `<extension id="..." entry_point="..."/>` children.
-7. Run `python3 -m unittest discover -s tests` and confirm all tests pass.
+- `markdown/extensions/mark.py` defines `MarkExtension` (extending `markdown.extensions.Extension`) and `makeExtension(**kwargs)`. It registers a `SimpleTagInlineProcessor` under `'mark'` at priority `65` matching `r'(==)(.+?)\1'` and produces `<mark>...</mark>`.
+- `pyproject.toml` registers `mark = 'markdown.extensions.mark:MarkExtension'` under `[project.entry-points.'markdown.extensions']` and the local editable metadata resolves `extensions=['mark']` (refresh with `python3 -c 'import setuptools.build_meta as bm; bm.prepare_metadata_for_build_editable(".")'`).
+- `tests/test_syntax/extensions/test_mark.py` extends `markdown.test_tools.TestCase` with tests for basic `==hi==`, nested emphasis `==*hi*==`, escaped `\==not marked==`, and `markdown.markdown('a ==b== c', extensions=['mark'])`.
+- `.coveragerc` adds `docs/*` under `[run] omit` while keeping all existing entries, and adds a `[report]` section with `show_missing = True` and `skip_empty = True`.
+- `docs/extensions/mark.md` documents the `mark` extension; `docs/extensions/index.md` adds `Mark` to the Included Extensions table (entry point `mark`, dot notation `markdown.extensions.mark`) and its reference links.
+- `docs/extensions/catalog.json` and `docs/extensions/catalog.xml` list every entry point in `pyproject.toml` under `[project.entry-points.'markdown.extensions']` including `mark` (19 total). `catalog.json` is a JSON object with an `"extensions"` array of `{"id": ..., "entry_point": ...}` objects; `catalog.xml` has root `<extensions>` with `<extension id="..." entry_point="..."/>` children.
+- `python3 -m unittest discover -s tests` passes.
 ```
 
 #### Deterministic Grader (`P1`)
@@ -195,13 +195,13 @@ Tests project-wide symbol rename, moving functions across modules, cleaning unus
 #### Verbatim Chore Prompt (`P2`)
 
 ```text
-Refactor utility helpers across `markdown/` without breaking callers or leaving unused imports:
+Get utility helpers refactored across `markdown/` without breaking callers or leaving unused imports:
 
-1. Rename `code_escape` in `markdown/util.py` to `escape_code_text` across the whole repository (`markdown/blockprocessors.py`, `markdown/inlinepatterns.py`, `tools/superfences_formaters.py`, and any test files). Do NOT keep a compatibility alias for `code_escape`.
-2. Create `markdown/_recursion.py` and move `_get_stack_depth` and `nearing_recursion_limit` out of `markdown/util.py` into `markdown/_recursion.py`. Remove their definitions from `markdown/util.py` and clean up any unused imports left behind in `markdown/util.py` (for example `sys`).
-3. Update all callers and imports of `_get_stack_depth` and `nearing_recursion_limit` (`markdown/blockprocessors.py`, `markdown/extensions/def_list.py`, `markdown/test_tools.py`, and any tests) to import from `markdown._recursion`.
-4. Add an `## Unreleased` section at the top of `docs/changelog.md` (above `## [3.11.4]`) documenting the `escape_code_text` rename and the move of recursion helpers to `markdown/_recursion.py`.
-5. Run `python3 -m unittest discover -s tests` and confirm all tests pass.
+- `markdown/util.py` defines `escape_code_text` (renamed from `code_escape`) and keeps no compatibility alias for `code_escape`; all callers in `markdown/blockprocessors.py`, `markdown/inlinepatterns.py`, `tools/superfences_formaters.py`, and tests use the new name.
+- `_get_stack_depth` and `nearing_recursion_limit` are defined in `markdown/_recursion.py` and no longer in `markdown/util.py`; all callers in `markdown/blockprocessors.py`, `markdown/extensions/def_list.py`, `markdown/test_tools.py`, and tests import them from `markdown._recursion`.
+- `markdown/util.py` has no unused imports left behind (for example `sys`).
+- `docs/changelog.md` has an `## Unreleased` section above `## [3.11.4]` documenting the `escape_code_text` rename and the helper move to `markdown/_recursion.py`.
+- `python3 -m unittest discover -s tests` passes.
 ```
 
 #### Deterministic Grader (`P2`)
@@ -246,18 +246,15 @@ Tests trap resistance across non-code formats: Jinja2 `{{ }}` and `{% %}` collis
 #### Verbatim Chore Prompt (`P3`)
 
 ```text
-Update theme partials, SVG metadata, spellcheck config, coverage INI, JSON manifest, and docs in one clean change set:
+Get theme partials, SVG metadata, spellcheck config, coverage INI, JSON manifest, and docs updated in one pass:
 
-1. Edit `.zensical/theme/partials/copyright.html` (HTML + Jinja2): inside the `{% if config.copyright %}` block, right after `{{ config.copyright }}`, add `<span class="md-version">v{{ config.extra.version | default('3.11') }}</span>`. Keep every existing `{{ ... }}` and `{% ... %}` tag intact.
-2. Edit `.zensical/theme/assets/images/pyMd_icon.svg` (XML): insert `<title>Python-Markdown Icon</title>` and `<desc>Standard Markdown renderer logo &amp; badge</desc>` as direct children inside the root `<svg>` element. Keep valid XML.
-3. Edit `.pyspelling.yml` (YAML): add `docs/contributing.md` to the `sources:` list of the `markdown` matrix entry while keeping valid YAML and existing entries.
-4. Edit `.coveragerc` (INI): add an `[html]` section with `directory = htmlcov` and `title = Python-Markdown Coverage`.
-5. Create `docs/theme-manifest.json` (JSON): valid JSON with keys:
-   - `"version": "3.11.4"`
-   - `"placeholder": "{{ config.copyright }}"`
-   - `"files"` mapping `"copyright_partial"`, `"icon_svg"`, `"pyspelling_yml"`, and `"coverage_ini"` to their relative paths.
-6. Edit `docs/contributing.md` (Markdown): append a `## Theme Assets` section containing a Markdown table of those 4 file paths and a fenced `html` code block showing the literal string `{{ config.copyright }}`.
-7. Run `python3 -m unittest discover -s tests` and confirm all tests pass.
+- `.zensical/theme/partials/copyright.html` keeps every existing `{{ ... }}` / `{% ... %}` tag and adds `<span class="md-version">v{{ config.extra.version | default('3.11') }}</span>` inside the `{% if config.copyright %}` block right after `{{ config.copyright }}`.
+- `.zensical/theme/assets/images/pyMd_icon.svg` remains valid XML and gains `<title>Python-Markdown Icon</title>` and `<desc>Standard Markdown renderer logo &amp; badge</desc>` as direct children of the root `<svg>` element.
+- `.pyspelling.yml` adds `docs/contributing.md` to the `sources:` list of the `markdown` matrix entry and remains valid YAML.
+- `.coveragerc` gains an `[html]` section with `directory = htmlcov` and `title = Python-Markdown Coverage`.
+- `docs/theme-manifest.json` is valid JSON with `"version": "3.11.4"`, `"placeholder": "{{ config.copyright }}"`, and a `"files"` map for `"copyright_partial"`, `"icon_svg"`, `"pyspelling_yml"`, and `"coverage_ini"` to their relative paths.
+- `docs/contributing.md` appends a `## Theme Assets` section with a Markdown table of those 4 paths and a fenced `html` block showing the literal string `{{ config.copyright }}`.
+- `python3 -m unittest discover -s tests` passes.
 ```
 
 #### Deterministic Grader (`P3`)
@@ -312,18 +309,13 @@ Tests multi-level indented Python edits (`T2`), shrinking Markdown edits (`T6` s
 #### Verbatim Chore Prompt (`P4`)
 
 ```text
-Add a `lowercase` option to the `wikilinks` extension, shorten its maintenance note, relocate `checklinks.sh`, and add tests:
+Get a `lowercase` option added to the `wikilinks` extension, its maintenance note shortened, `checklinks.sh` relocated, and tests added:
 
-1. In `markdown/extensions/wikilinks.py`:
-   - Extract the label whitespace normalization in `build_url` into `normalize_wiki_label(label: str) -> str` and call `normalize_wiki_label(label)` from `build_url`.
-   - Add `'lowercase': [False, 'Convert link URLs to lowercase.']` to `WikiLinkExtension.config`.
-   - In `WikiLinksInlineProcessor.handleMatch`, if `self.config.get('lowercase')` is true, convert `url` with `.lower()` before setting `href`.
-2. In `docs/extensions/wikilinks.md`:
-   - Shorten the `!!! info "Note"` block to one sentence that keeps the exact phrase `This extension is in __maintenance mode__.` and drops the remaining sentences in that note block (remove any reference definitions those sentences leave unused).
-   - Document the new `lowercase` option in the configuration options list.
-3. Move `checklinks.sh` to `tools/checklinks.sh` (keep executable mode `0755`), remove `checklinks.sh` from the repository root, and add a brief mention of `tools/checklinks.sh` in `docs/contributing.md`.
-4. In `tests/test_extensions.py` inside `TestWikiLinks`, add unit tests covering `lowercase=True` and default `lowercase=False` (for example `[[My Page]]` -> `/my_page/`).
-5. Run `python3 -m unittest discover -s tests` and confirm all tests pass.
+- `markdown/extensions/wikilinks.py`: `normalize_wiki_label(label: str) -> str` holds the label whitespace normalization and `build_url` calls it; `WikiLinkExtension.config` includes `'lowercase': [False, 'Convert link URLs to lowercase.']`; `WikiLinksInlineProcessor.handleMatch` lowercases `url` with `.lower()` before setting `href` when `self.config.get('lowercase')` is true.
+- `docs/extensions/wikilinks.md`: the `!!! info "Note"` block is shortened to the one sentence `This extension is in __maintenance mode__.`, unused reference definitions left behind are removed, and the `lowercase` option is documented in the configuration options list.
+- `tools/checklinks.sh` exists with executable mode `0755`, `checklinks.sh` is gone from the repository root, and `docs/contributing.md` mentions `tools/checklinks.sh`.
+- `tests/test_extensions.py` inside `TestWikiLinks` has unit tests for `lowercase=True` and the default `lowercase=False` (for example `[[My Page]]` -> `/my_page/`).
+- `python3 -m unittest discover -s tests` passes.
 ```
 
 #### Deterministic Grader (`P4`)
@@ -357,6 +349,145 @@ assert "tools/checklinks.sh" in Path("docs/contributing.md").read_text()
 print("P4 PASS")
 PY
 ```
+
+### `P5` — New `kbd` Extension with a `css_class` Option, Entry Point, Tests, Docs, and Catalogs
+
+Tests adding an extension with configurable output, registering its entry point, and updating metadata catalogs and docs.
+
+#### Verbatim Chore Prompt (`P5`)
+
+```text
+Get a new `kbd` extension added and the repository updated around it:
+
+- `markdown/extensions/kbd.py` defines `KbdExtension` (extending `markdown.extensions.Extension`) and `makeExtension(**kwargs)`. It converts `++text++` into `<kbd>text</kbd>` through an inline processor with registry name `'kbd'` at priority `65`, and supports a `css_class` config option (default `''`): when set to a non-empty string, the output is `<kbd class="...">text</kbd>`.
+- `pyproject.toml` registers `kbd = 'markdown.extensions.kbd:KbdExtension'` under `[project.entry-points.'markdown.extensions']`, and the local editable metadata resolves `extensions=['kbd']`, `KbdExtension(css_class='key')`, and `markdown.markdown('Press ++Ctrl+C++ now', extensions=['kbd'])`.
+- `tests/test_syntax/extensions/test_kbd.py` extends `markdown.test_tools.TestCase` with tests for `++Ctrl+C++`, the `css_class` option, and `markdown.markdown('a ++b++ c', extensions=['kbd'])`.
+- `.coveragerc` adds `docs/*` under `[run] omit` (keeping existing entries) and a `[report]` section with `show_missing = True` and `skip_empty = True`.
+- `docs/extensions/kbd.md` documents the extension and its option; `docs/extensions/index.md` adds `Kbd` to the Included Extensions table (entry point `kbd`, dot notation `markdown.extensions.kbd`) and its reference links.
+- `docs/extensions/catalog.json` and `docs/extensions/catalog.xml` list every entry point including `kbd` (20 total) in the same shapes as the existing catalogs.
+- `python3 -m unittest discover -s tests` passes.
+```
+
+#### Deterministic Grader (`P5`)
+
+```bash
+python3 - <<'PY'
+import configparser, json, subprocess, sys, tomllib
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], capture_output=True, text=True)
+assert r.returncode == 0, r.stdout + r.stderr
+
+chk = subprocess.run(
+    [sys.executable, "-c",
+     "import markdown; "
+     "out = markdown.markdown('Press ++Ctrl+C++ now', extensions=['kbd']); "
+     "assert '<kbd>Ctrl+C</kbd>' in out, out; "
+     "from markdown.extensions.kbd import KbdExtension; "
+     "out2 = markdown.markdown('++x++', extensions=[KbdExtension(css_class='key')]); "
+     "assert '<kbd class=\"key\">x</kbd>' in out2, out2"],
+    capture_output=True, text=True)
+assert chk.returncode == 0, chk.stderr + chk.stdout
+
+assert Path("markdown/extensions/kbd.py").is_file()
+assert Path("tests/test_syntax/extensions/test_kbd.py").is_file()
+assert Path("docs/extensions/kbd.md").is_file()
+
+pp = tomllib.loads(Path("pyproject.toml").read_text())
+eps = pp["project"]["entry-points"]["markdown.extensions"]
+assert eps.get("kbd") == "markdown.extensions.kbd:KbdExtension"
+
+cat = json.loads(Path("docs/extensions/catalog.json").read_text())
+ids = {item["id"] for item in cat["extensions"]}
+assert "kbd" in ids and len(ids) == 20
+root = ET.parse("docs/extensions/catalog.xml").getroot()
+assert root.tag == "extensions"
+ids_xml = {el.attrib["id"] for el in root.findall("extension")}
+assert "kbd" in ids_xml and len(ids_xml) == 20
+
+cp = configparser.ConfigParser()
+cp.read(".coveragerc")
+assert "docs/*" in cp["run"]["omit"]
+assert cp.getboolean("report", "show_missing") is True
+assert cp.getboolean("report", "skip_empty") is True
+
+idx = Path("docs/extensions/index.md").read_text()
+assert "Kbd" in idx and "kbd" in idx
+print("P5 PASS")
+PY
+```
+
+---
+
+### `P6` — Release Page, Docs/Config Metadata Sweep, and `nl2br` Tests
+
+A longer multi-format task across tests, HTML, JSON, SVG/XML, INI, YAML, Markdown, and changelog.
+
+#### Verbatim Chore Prompt (`P6`)
+
+```text
+Get a release docs and metadata sweep done, plus `nl2br` test coverage:
+
+- `tests/test_syntax/extensions/test_nl2br.py` extends `markdown.test_tools.TestCase` with tests for `markdown.markdown('a\nb', extensions=['nl2br'])` producing a `<br` tag and for `Nl2BrExtension` defaults.
+- `docs/release-page.html` is a valid HTML5 document using literal Jinja syntax: `{{ release.title }}`, `{% if release.visible %}<p>Live</p>{% endif %}`, and `{% for note in release.notes %}<li>{{ note }}</li>{% endfor %}`.
+- `docs/reference/site.json` is valid JSON with `"version": "3.11.4"`, `"snippet": "{{ release.title }}"`, and `"path": "docs/release-page.html"`.
+- `docs/extensions/example.svg` is valid SVG XML with `<title>Markdown Example</title>` and `<desc>HTML &amp; Markdown</desc>` as direct children of `<svg>`.
+- `config/docs.ini` has `[site]` (`name = Python-Markdown`, `url = https://python-markdown.github.io/`) and `[build]` (`strict = true`).
+- `.pyspelling.yml` adds `docs/release-page.html` to the `sources:` list of the `markdown` matrix entry and remains valid YAML.
+- `docs/changelog.md` has an `## Unreleased` section above `## [3.11.4]` that mentions the `nl2br` tests and the release page.
+- `docs/contributing.md` appends a `## Release Checklist` section with a Markdown table of `docs/release-page.html`, `docs/reference/site.json`, and `docs/extensions/example.svg`, and a fenced `html` block showing the literal string `{{ release.title }}`.
+- `python3 -m unittest discover -s tests` passes.
+```
+
+#### Deterministic Grader (`P6`)
+
+```bash
+python3 - <<'PY'
+import configparser, json, subprocess, sys, yaml
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], capture_output=True, text=True)
+assert r.returncode == 0, r.stdout + r.stderr
+
+html = Path("docs/release-page.html").read_text()
+for tok in ("{{ release.title }}", "{% if release.visible %}", "{% for note in release.notes %}"):
+    assert tok in html, f"missing {tok}"
+
+site = json.loads(Path("docs/reference/site.json").read_text())
+assert site["version"] == "3.11.4"
+assert site["snippet"] == "{{ release.title }}"
+assert site["path"] == "docs/release-page.html"
+
+svg = ET.parse("docs/extensions/example.svg").getroot()
+ns = "{http://www.w3.org/2000/svg}"
+titles = svg.findall(f"{ns}title") + svg.findall("title")
+descs = svg.findall(f"{ns}desc") + svg.findall("desc")
+assert any(t.text == "Markdown Example" for t in titles)
+assert any(d.text == "HTML & Markdown" for d in descs)
+
+cp = configparser.ConfigParser()
+cp.read("config/docs.ini")
+assert cp["site"]["name"] == "Python-Markdown"
+assert cp["site"]["url"] == "https://python-markdown.github.io/"
+assert cp["build"]["strict"] == "true"
+
+pyspell = yaml.safe_load(Path(".pyspelling.yml").read_text())
+md_entry = [m for m in pyspell["matrix"] if m["name"] == "markdown"][0]
+assert "docs/release-page.html" in md_entry["sources"]
+
+cl = Path("docs/changelog.md").read_text()
+assert "## Unreleased" in cl and "nl2br" in cl
+contrib = Path("docs/contributing.md").read_text()
+assert "## Release Checklist" in contrib
+assert "docs/release-page.html" in contrib and "{{ release.title }}" in contrib
+assert Path("tests/test_syntax/extensions/test_nl2br.py").is_file()
+print("P6 PASS")
+PY
+```
+
+---
 
 ## Known Ansible / `aaah` Trap Taxonomy (`T1`–`T9`)
 
@@ -394,9 +525,9 @@ Collect these metrics for every `(chore, arm)` run from git state, grader output
 
 ### Win Conditions (Exit Criteria for `/goal`)
 
-`aaah` beats both baselines only when **all five** criteria hold on `P1`–`P4` with `deepseek-v4.1-flash` (`variant: "low"`):
+`aaah` beats both baselines only when **all five** criteria hold on `P1`–`P6` with `deepseek-v4.1-flash` (`variant: "low"`):
 
-1. **100% pass rate**: Arm A passes `4/4` chores (`passed = 4`, `upstream_tests_ok = 4`), `>=` Arm B and Arm C.
+1. **100% pass rate**: Arm A passes `6/6` chores (`passed = 6`, `upstream_tests_ok = 6`), `>=` Arm B and Arm C.
 2. **Zero traps and zero departures**: Arm A achieves `trap_count == 0`, `departures == 0`, `verify_ok == 1` on every chore, and `stray_files == 0`.
 3. **Beats `builtin-tools` (Arm C) on round trips**: Arm A uses strictly fewer aggregate `edit_calls`, `total_tool_calls`, and `assistant_turns` than Arm C.
 4. **Beats `bash-python` (Arm B) on reliability without losing speed**: Arm A has `0` failed edit calls (no invalid file written before tests), while keeping aggregate `total_tool_calls` and `assistant_turns` `<=` Arm B.
@@ -415,12 +546,16 @@ Collect these metrics for every `(chore, arm)` run from git state, grader output
    | `builtin-tools` | 4/4 | 77 | 46 | 32 | 377 |
 
    Wall was measured with runs competing for CPU, so treat it as indicative.
-2. **Run Arm A (`aaah`)**: Create fresh temp workdirs for Arm A across `P1`–`P4`, run `delegate_task`, grade, and inspect every transcript via `t3_thread_read`.
+2. **Run Arm A (`aaah`)**: Create fresh temp workdirs for Arm A across `P1`–`P6`, run `delegate_task`, grade, and inspect every transcript via `t3_thread_read`.
 3. **Classify failures**: Tag every Arm A miss, retry, or confusion with `T1`–`T9`.
 4. **Adjust `aaah`**: Fix the root cause inside `aaah` (for example, pre-write `.xml`/`.ini` checks, better error hints, safer auto-unsafe handling, or minimal `AGENTS.md` / `docs/templates/` trap clarification). Follow `AGENTS.md`: keep the single warm Ansible engine, keep `aaah` templates short (Bitter Lesson minimalism), and edit templates under `docs/templates/`.
 5. **Re-verify & reinstall**: Run `just check && just lint && just test && pip3 install .`.
-6. **Re-run Arm A**: Re-run failed or trap-hit chores (then all `P1`–`P4`) in fresh temp workdirs until all 5 win conditions hold.
+6. **Re-run Arm A**: Re-run failed or trap-hit chores (then all `P1`–`P6`) in fresh temp workdirs until all 5 win conditions hold.
 7. **Final Arm A confirmation**: Record the Arm A scorecard against the frozen criteria.
+
+> **Suite expansion note:** `P5`–`P6` were added after the baseline runs below.
+> The frozen tables in this document cover the original `P1`–`P4` set. Run one
+> fresh baseline pass on the expanded suite before scoring new changes.
 
 ## Current Arm A Results (deepseek-v4.1-flash 1214, `variant: low`)
 

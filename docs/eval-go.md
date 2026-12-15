@@ -30,7 +30,7 @@ Cache the pinned tarball in `/tmp/aaah-eval-cache`, create an isolated temp dire
 #!/usr/bin/env bash
 set -euo pipefail
 
-CHORE="${1:?chore id: G1|G2|G3|G4}"
+CHORE="${1:?chore id: G1|G2|G3|G4|G5|G6}"
 ARM="${2:?arm: aaah|bash-python|builtin-tools}"
 
 CACHE_DIR="/tmp/aaah-eval-cache"
@@ -125,7 +125,7 @@ Task:
 <CHORE_PROMPT>
 ```
 
-## Multi-File Chores (`G1`–`G4`)
+## Multi-File Chores (`G1`–`G6`)
 
 Each chore covers Go code and non-code files (`.go`, `.html`, `.svg`/`.xml`, `.ini`, `.json`, `.yml`, `.md`) and requires planning across multiple files.
 
@@ -136,20 +136,15 @@ Tests planned multi-file Go code generation, `gofmt` formatting, JSON editing, X
 #### Verbatim Chore Prompt (`G1`)
 
 ```text
-Add a new `SecurityHeaders` middleware and register it in JSON, XML, INI, and Markdown files across the repository:
+Get a new `SecurityHeaders` middleware added and registered across the repository. The repository must end up with:
 
-1. Create `middleware/security_headers.go` (`package middleware`):
-   - `SecurityHeaders(next http.Handler) http.Handler`: calls `SecurityHeadersWith(nil)(next)`.
-   - `SecurityHeadersWith(headers map[string]string) func(http.Handler) http.Handler`: starts from default headers `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer`, copies custom overrides from `headers` (without mutating the caller's map, skipping empty keys), sets them on `w.Header()` before calling `next.ServeHTTP(w, r)`.
-2. Create `middleware/security_headers_test.go` using `net/http/httptest` testing defaults, custom overrides, and non-mutation of the caller's map.
-3. Edit `_examples/rest/routes.json` (JSON): append `{"pkg": "github.com/go-chi/chi/v5/middleware", "func": "SecurityHeaders", "comment": "Sets default security response headers.", "file": "github.com/go-chi/chi/middleware/security_headers.go", "line": 1}` to `router.middlewares` while keeping valid JSON.
-4. Create `docs/middleware-catalog.xml` (XML): valid XML with root `<middlewares>` and `<middleware name="..." file="...">description</middleware>` children for `Heartbeat`, `NoCache`, `RequestID`, `Deprecation`, `Sunset`, and `SecurityHeaders`. Include `&amp;` in at least one description (for example `Defaults &amp; overrides`).
-5. Create `config/chi-eval.ini` (INI) with sections:
-   - `[server]` (`host = 127.0.0.1`, `port = 8080`)
-   - `[security]` (`frame_options = DENY`, `content_type_options = nosniff`)
-   - `[routes]` (`heartbeat = /ping`)
-6. Edit `README.md` (add `[SecurityHeaders]` row to `### Core middlewares` table and add its reference link) and `_examples/rest/routes.md` (add `- [SecurityHeaders](/middleware/security_headers.go)` under the `/` route `<details>` block).
-7. Run `go test ./...` and `gofmt -l middleware/security_headers*.go` and confirm zero errors.
+- `middleware/security_headers.go` in `package middleware` defining `SecurityHeaders(next http.Handler) http.Handler`, which calls `SecurityHeadersWith(nil)(next)`, and `SecurityHeadersWith(headers map[string]string) func(http.Handler) http.Handler`, which starts from the defaults `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer`, copies non-empty overrides from `headers`, never mutates the caller's map, and sets the merged headers on `w.Header()` before calling `next.ServeHTTP(w, r)`.
+- `middleware/security_headers_test.go` using `net/http/httptest` covering defaults, custom overrides, and non-mutation of the caller's map.
+- `_examples/rest/routes.json` as valid JSON with a `router.middlewares` entry for `SecurityHeaders` whose fields are `pkg: github.com/go-chi/chi/v5/middleware`, `func: SecurityHeaders`, `comment: Sets default security response headers.`, `file: github.com/go-chi/chi/middleware/security_headers.go`, `line: 1`.
+- `docs/middleware-catalog.xml` as valid XML rooted at `<middlewares>` with `<middleware name="..." file="...">description</middleware>` children for `Heartbeat`, `NoCache`, `RequestID`, `Deprecation`, `Sunset`, and `SecurityHeaders`; at least one description contains `&amp;` (for example `Defaults &amp; overrides`).
+- `config/chi-eval.ini` as INI with `[server]` (`host = 127.0.0.1`, `port = 8080`), `[security]` (`frame_options = DENY`, `content_type_options = nosniff`), and `[routes]` (`heartbeat = /ping`).
+- `README.md` with a `[SecurityHeaders]` row in the `### Core middlewares` table and its reference link, and `_examples/rest/routes.md` with `- [SecurityHeaders](/middleware/security_headers.go)` in the `/` route `<details>` block.
+- `gofmt -l middleware/security_headers*.go` clean and `go test ./...` passing.
 ```
 
 #### Deterministic Grader (`G1`)
@@ -195,13 +190,13 @@ Tests scoped AST rename (must not touch an identically named parameter in anothe
 #### Verbatim Chore Prompt (`G2`)
 
 ```text
-Refactor Go middleware helpers cleanly across `middleware/` and record the changes:
+Get the Go middleware helpers refactored and the repository consistent:
 
-1. Rename the unexported helper function `contentEncoding` in `middleware/content_charset.go` to `matchCharset` and update its call sites in `middleware/content_charset.go` and `middleware/content_charset_test.go`. Do NOT modify the parameter `contentEncoding ...string` in `middleware/content_encoding.go`.
-2. Create `middleware/charset_parse.go` (`package middleware`, with needed stdlib imports) and move `split` from `middleware/content_charset.go` into `middleware/charset_parse.go`.
-3. Across `middleware/heartbeat.go`, `middleware/get_head.go`, and `middleware/page_route.go`, rewrite `r.Method == "GET"` to `r.Method == http.MethodGet` and `r.Method == "HEAD"` to `r.Method == http.MethodHead`. Keep all formatting clean with `gofmt`.
-4. Add an `## Unreleased` section near the top of `CHANGELOG.md` (above `## v5.0.12`) summarizing the `matchCharset` rename, `split` move, and `http.Method*` cleanup.
-5. Run `go test ./...` and confirm all tests pass.
+- `middleware/content_charset.go` has `contentEncoding` renamed to `matchCharset`, including its call sites in `middleware/content_charset.go` and `middleware/content_charset_test.go`; the parameter `contentEncoding ...string` in `middleware/content_encoding.go` is untouched.
+- `split` lives in `middleware/charset_parse.go` (`package middleware`, with the needed stdlib imports) and no longer in `middleware/content_charset.go`.
+- `middleware/heartbeat.go`, `middleware/get_head.go`, and `middleware/page_route.go` use `http.MethodGet` and `http.MethodHead` instead of `"GET"` and `"HEAD"` string comparisons for `r.Method`, and formatting is `gofmt` clean.
+- `CHANGELOG.md` has an `## Unreleased` section above `## v5.0.12` that mentions `matchCharset`, the `split` move, and the `http.Method*` cleanup.
+- `go test ./...` and `gofmt -l .` pass.
 ```
 
 #### Deterministic Grader (`G2`)
@@ -248,18 +243,15 @@ Tests trap resistance across Go `html/template` braces (`T1`), GitHub Actions `$
 #### Verbatim Chore Prompt (`G3`)
 
 ```text
-Update docs, CI workflow, SVG metadata, JSON config, and INI template metadata without mangling any template braces:
+Get the docs, CI workflow, SVG metadata, JSON config, and INI template metadata updated while every template brace stays literal:
 
-1. Create `docs/status-page.html` containing a valid HTML5 document that uses Go `html/template` syntax literally:
-   - `<title>{{ .Title }}</title>`
-   - `{{ if .Healthy }}<span>OK</span>{{ end }}`
-   - `<ul>{{ range .Routes }}<li><code>{{ .Method }}</code> {{ .Path }}</li>{{ end }}</ul>`
-2. Edit `.github/workflows/ci.yml`: add `"*.md"` to `paths-ignore` under both `push` and `pull_request`, and add `GOFLAGS: "-count=1"` under `jobs.test.env`. Keep every `${{ github.workspace }}`, `${{ env.GOPATH }}`, `${{ github.repository }}`, `${{ matrix.os }}`, and `${{ matrix.go-version }}` expression intact.
-3. Edit `_examples/chi.svg` (XML): insert `<title>chi router logo</title>` and `<desc>Lightweight &amp; composable Go HTTP router</desc>` as direct children inside `<svg>`.
-4. Edit `_examples/rest/routes.json` (JSON): add a top-level `"meta": {"template": "{{ .Path }}", "schema": "v1"}` field while keeping valid JSON.
-5. Create `config/deploy.ini` (INI) with `[template]` (`route_expr = {{ .Method }} {{ .Path }}`) and `[ci]` (`go_versions = 1.24.x,1.25.x,1.26.x,1.27.x`).
-6. Edit `_examples/README.md` (Markdown): append a `## Status Page Template` section containing a fenced `html` code block that shows both `{{ .Method }}` and `{{ .Path }}`.
-7. Run `go test ./...` and confirm all tests pass.
+- `docs/status-page.html` is a valid HTML5 document containing the literal Go `html/template` forms `<title>{{ .Title }}</title>`, `{{ if .Healthy }}<span>OK</span>{{ end }}`, and `<ul>{{ range .Routes }}<li><code>{{ .Method }}</code> {{ .Path }}</li>{{ end }}</ul>`.
+- `.github/workflows/ci.yml` has `"*.md"` in `paths-ignore` under both `push` and `pull_request` and `GOFLAGS: "-count=1"` under `jobs.test.env`, and keeps the `${{ github.workspace }}`, `${{ env.GOPATH }}`, `${{ github.repository }}`, `${{ matrix.os }}`, and `${{ matrix.go-version }}` expressions intact.
+- `_examples/chi.svg` is valid XML with `<title>chi router logo</title>` and `<desc>Lightweight &amp; composable Go HTTP router</desc>` as direct children of `<svg>`.
+- `_examples/rest/routes.json` is valid JSON with top-level `"meta": {"template": "{{ .Path }}", "schema": "v1"}`.
+- `config/deploy.ini` has `[template]` (`route_expr = {{ .Method }} {{ .Path }}`) and `[ci]` (`go_versions = 1.24.x,1.25.x,1.26.x,1.27.x`).
+- `_examples/README.md` has a `## Status Page Template` section with a fenced `html` code block showing both `{{ .Method }}` and `{{ .Path }}`.
+- `go test ./...` passes.
 ```
 
 #### Deterministic Grader (`G3`)
@@ -320,16 +312,14 @@ Tests tab-indented Go edits (`T2`), shrinking edits where new text is a substrin
 #### Verbatim Chore Prompt (`G4`)
 
 ```text
-Refactor `Heartbeat`, simplify `NoCache`, relocate an example data file, and add unit tests:
+Get `Heartbeat` refactored, `NoCache` simplified, the example notes file relocated, and tests added:
 
-1. In `middleware/heartbeat.go`:
-   - Add `HeartbeatWithBody(endpoint, body string) func(http.Handler) http.Handler` with the same `GET`/`HEAD` matching behavior as `Heartbeat`, writing `body` instead of `"."`.
-   - Refactor `Heartbeat(endpoint string)` to return `HeartbeatWithBody(endpoint, ".")`.
-2. In `middleware/heartbeat_test.go`, add a test verifying `HeartbeatWithBody("/healthz", "ok")` on `GET`, `HEAD`, and non-matching path fallthrough.
-3. In `middleware/nocache.go`, perform a shrinking edit inside `NoCache`: replace the tab-indented `if r.Header.Get(v) != "" { r.Header.Del(v) }` block with a direct `r.Header.Del(v)` call. Create `middleware/nocache_test.go` testing that ETag request headers are stripped and `Cache-Control` / `Pragma` response headers are set.
-4. Move `_examples/fileserver/data/notes.txt` to `_examples/fileserver/data/README.md` (with `# Notes` on the first line followed by the original text), delete `_examples/fileserver/data/notes.txt`, and update references in `_examples/fileserver/main.go` from `notes.txt` to `README.md`.
-5. Update `README.md` to mention `HeartbeatWithBody` in the `Heartbeat` row of `### Core middlewares`.
-6. Run `go test ./...` and `gofmt -l middleware/` and confirm zero errors.
+- `middleware/heartbeat.go` has `HeartbeatWithBody(endpoint, body string) func(http.Handler) http.Handler` with the same `GET`/`HEAD` matching behavior as `Heartbeat`, writing `body` instead of `"."`; `Heartbeat(endpoint string)` returns `HeartbeatWithBody(endpoint, ".")`.
+- `middleware/heartbeat_test.go` verifies `HeartbeatWithBody("/healthz", "ok")` on `GET`, `HEAD`, and a non-matching path (fallthrough).
+- `middleware/nocache.go` replaces the tab-indented `if r.Header.Get(v) != "" { r.Header.Del(v) }` block inside `NoCache` with a direct `r.Header.Del(v)` call; `middleware/nocache_test.go` tests that ETag request headers are stripped and `Cache-Control` / `Pragma` response headers are set.
+- `_examples/fileserver/data/notes.txt` no longer exists; `_examples/fileserver/data/README.md` exists with `# Notes` on the first line followed by the original text; `_examples/fileserver/main.go` references `README.md` instead of `notes.txt`.
+- `README.md` mentions `HeartbeatWithBody` in the `Heartbeat` row of `### Core middlewares`.
+- `go test ./...` passes and `gofmt -l middleware/` is clean.
 ```
 
 #### Deterministic Grader (`G4`)
@@ -362,6 +352,128 @@ assert "HeartbeatWithBody" in Path("README.md").read_text()
 print("G4 PASS")
 PY
 ```
+
+### `G5` — Configurable Request ID Middleware, Tests, INI, Docs, and Changelog
+
+Tests extending an existing middleware with a new option, keeping the old API behavior, adding tests, and updating config/docs/changelog.
+
+#### Verbatim Chore Prompt (`G5`)
+
+```text
+Get the request ID middleware extended with a configurable header option and the repository updated around it:
+
+- `middleware/request_id.go` defines `RequestIDWithHeader(header string) func(http.Handler) http.Handler`. A non-empty `header` selects which request header supplies the incoming ID; an empty `header` means `RequestIDHeader`. When no incoming ID exists, generate one as `prefix-%06d` using `reqid.Add(1)`, and store the ID in the request context under `RequestIDKey`.
+- `RequestID(next http.Handler) http.Handler` keeps its current behavior by delegating to `RequestIDWithHeader(RequestIDHeader)`.
+- `middleware/request_id_test.go` has `TestRequestIDWithHeader` covering a custom header, an empty header falling back to `RequestIDHeader`, and a generated ID (non-empty, with the process prefix).
+- `config/request_id.ini` has `[request_id]` (`header = X-Request-Id`, `fallback = X-Trace-Id`) and `[server]` (`port = 8080`).
+- `docs/request-id.md` documents the default and custom header usage and includes an `ini` code block for the config.
+- `README.md` has a `[RequestIDWithHeader]` row in the `### Core middlewares` table and its reference link.
+- `CHANGELOG.md` has an `## Unreleased` section above `## v5.0.12` that mentions `RequestIDWithHeader` and that `RequestID` delegates to it.
+- `go test ./...` passes and `gofmt -l middleware/request_id*.go` is clean.
+```
+
+#### Deterministic Grader (`G5`)
+
+```bash
+python3 - <<'PY'
+import configparser, subprocess
+from pathlib import Path
+
+r = subprocess.run(["go", "test", "./..."], capture_output=True, text=True)
+assert r.returncode == 0, r.stdout + r.stderr
+
+fmt = subprocess.run(["gofmt", "-l", "middleware/request_id.go", "middleware/request_id_test.go"], capture_output=True, text=True)
+assert fmt.stdout.strip() == "", fmt.stdout
+
+src = Path("middleware/request_id.go").read_text()
+assert "func RequestIDWithHeader(" in src
+assert "RequestIDWithHeader(RequestIDHeader)" in src
+t_src = Path("middleware/request_id_test.go").read_text()
+assert "TestRequestIDWithHeader" in t_src
+
+cp = configparser.ConfigParser()
+cp.read("config/request_id.ini")
+assert cp["request_id"]["header"] == "X-Request-Id"
+assert cp["request_id"]["fallback"] == "X-Trace-Id"
+assert cp["server"]["port"] == "8080"
+
+assert Path("docs/request-id.md").is_file()
+doc = Path("docs/request-id.md").read_text()
+assert "X-Request-Id" in doc and "```ini" in doc
+assert "RequestIDWithHeader" in Path("README.md").read_text()
+cl = Path("CHANGELOG.md").read_text()
+assert "## Unreleased" in cl and "RequestIDWithHeader" in cl
+print("G5 PASS")
+PY
+```
+
+---
+
+### `G6` — New `ServerTiming` Middleware, HTML/XML Docs, Examples, INI, and Changelog
+
+A longer multi-format task: new Go middleware with tests plus JSON, Markdown, HTML, XML, INI, and changelog updates.
+
+#### Verbatim Chore Prompt (`G6`)
+
+```text
+Get a `ServerTiming` middleware added and the repository's docs, configs, and examples updated to match:
+
+- `middleware/server_timing.go` defines `ServerTiming(metrics map[string]string) func(http.Handler) http.Handler`. When `metrics` has entries, it sets the `Server-Timing` response header before calling the next handler: entries are sorted by key and formatted as `key;dur=value`, joined with `, `. Empty keys are ignored. A nil or empty map sets no header.
+- `middleware/server_timing_test.go` tests no header for an empty map, a single entry, sorted multi-entry output, and skipping an empty key.
+- `_examples/rest/routes.json` is valid JSON with a `router.middlewares` entry for `ServerTiming` whose fields match the other entries (`pkg: github.com/go-chi/chi/v5/middleware`, `func: ServerTiming`, a description comment, `file: github.com/go-chi/chi/middleware/server_timing.go`, `line: 1`).
+- `_examples/rest/routes.md` lists `- [ServerTiming](/middleware/server_timing.go)` under the `/` route `<details>` block.
+- `docs/server-timing.html` is a valid HTML5 document using literal Go `html/template` syntax: `<title>{{ .Title }}</title>`, `{{ if .Timing }}<span>OK</span>{{ end }}`, and `{{ range .Spans }}<li>{{ .Name }}</li>{{ end }}`.
+- `docs/middleware-catalog.xml` is valid XML rooted at `<middlewares>` with `<middleware name="..." file="...">description</middleware>` entries for `Heartbeat`, `NoCache`, and `ServerTiming`; one description contains `&amp;`.
+- `config/timing.ini` has `[timing]` (`header = Server-Timing`, `sample = db;dur=4.2`) and `[server]` (`port = 8080`).
+- `README.md` has a `[ServerTiming]` row in the `### Core middlewares` table and its reference link; `CHANGELOG.md` has an `## Unreleased` section above `## v5.0.12` mentioning `ServerTiming`.
+- `go test ./...` passes and `gofmt -l middleware/server_timing*.go` is clean.
+```
+
+#### Deterministic Grader (`G6`)
+
+```bash
+python3 - <<'PY'
+import configparser, json, subprocess, xml.etree.ElementTree as ET
+from pathlib import Path
+
+r = subprocess.run(["go", "test", "./..."], capture_output=True, text=True)
+assert r.returncode == 0, r.stdout + r.stderr
+
+fmt = subprocess.run(["gofmt", "-l", "middleware/server_timing.go", "middleware/server_timing_test.go"], capture_output=True, text=True)
+assert fmt.stdout.strip() == "", fmt.stdout
+
+src = Path("middleware/server_timing.go").read_text()
+assert "func ServerTiming(" in src
+t_src = Path("middleware/server_timing_test.go").read_text()
+assert "func TestServerTiming" in t_src
+
+rj = json.loads(Path("_examples/rest/routes.json").read_text())
+assert "ServerTiming" in {m["func"] for m in rj["router"]["middlewares"]}
+assert "ServerTiming" in Path("_examples/rest/routes.md").read_text()
+
+html = Path("docs/server-timing.html").read_text()
+for tok in ("{{ .Title }}", "{{ if .Timing }}", "{{ range .Spans }}", "{{ .Name }}"):
+    assert tok in html, f"missing {tok}"
+
+root = ET.parse("docs/middleware-catalog.xml").getroot()
+assert root.tag == "middlewares"
+names = {el.attrib["name"] for el in root.findall("middleware")}
+assert {"Heartbeat", "NoCache", "ServerTiming"} <= names
+
+cp = configparser.ConfigParser()
+cp.read("config/timing.ini")
+assert cp["timing"]["header"] == "Server-Timing"
+assert cp["timing"]["sample"] == "db;dur=4.2"
+assert cp["server"]["port"] == "8080"
+
+assert "ServerTiming" in Path("README.md").read_text()
+cl = Path("CHANGELOG.md").read_text()
+assert "## Unreleased" in cl and "ServerTiming" in cl
+print("G6 PASS")
+PY
+```
+
+---
 
 ## Known Ansible / `aaah` Trap Taxonomy (`T1`–`T9`)
 
@@ -399,9 +511,9 @@ Collect these metrics for every `(chore, arm)` run from git state, grader output
 
 ### Win Conditions (Exit Criteria for `/goal`)
 
-`aaah` beats both baselines only when **all five** criteria hold on `G1`–`G4` with `deepseek-v4.1-flash` (`variant: "low"`):
+`aaah` beats both baselines only when **all five** criteria hold on `G1`–`G6` with `deepseek-v4.1-flash` (`variant: "low"`):
 
-1. **100% pass rate**: Arm A passes `4/4` chores (`passed = 4`, `upstream_tests_ok = 4`), `>=` Arm B and Arm C.
+1. **100% pass rate**: Arm A passes `6/6` chores (`passed = 6`, `upstream_tests_ok = 6`), `>=` Arm B and Arm C.
 2. **Zero traps and zero departures**: Arm A achieves `trap_count == 0`, `departures == 0`, `verify_ok == 1` on every chore, and `stray_files == 0`.
 3. **Beats `builtin-tools` (Arm C) on round trips**: Arm A uses strictly fewer aggregate `edit_calls`, `total_tool_calls`, and `assistant_turns` than Arm C.
 4. **Beats `bash-python` (Arm B) on reliability without losing speed**: Arm A has `0` failed edit calls (no invalid file written before `go test`), while keeping aggregate `total_tool_calls` and `assistant_turns` `<=` Arm B.
@@ -420,12 +532,16 @@ Collect these metrics for every `(chore, arm)` run from git state, grader output
    | `builtin-tools` | 4/4 | 64 | 35 | 20 | 397 |
 
    Wall was measured with runs competing for CPU, so treat it as indicative.
-2. **Run Arm A (`aaah`)**: Create fresh temp workdirs for Arm A across `G1`–`G4`, run `delegate_task`, grade, and inspect every transcript via `t3_thread_read`.
+2. **Run Arm A (`aaah`)**: Create fresh temp workdirs for Arm A across `G1`–`G6`, run `delegate_task`, grade, and inspect every transcript via `t3_thread_read`.
 3. **Classify failures**: Tag every Arm A miss, retry, or confusion with `T1`–`T9`.
 4. **Adjust `aaah`**: Fix the root cause inside `aaah` (for example, pre-write `.xml`/`.ini` checks, better Go tab hints, `ast_refactor` import/dest handling, or minimal `AGENTS.md` / `docs/templates/` trap clarification). Follow `AGENTS.md`: keep the single warm Ansible engine, keep `aaah` templates short (Bitter Lesson minimalism), and edit templates under `docs/templates/`.
 5. **Re-verify & reinstall**: Run `just check && just lint && just test && pip3 install .`.
-6. **Re-run Arm A**: Re-run failed or trap-hit chores (then all `G1`–`G4`) in fresh temp workdirs until all 5 win conditions hold.
+6. **Re-run Arm A**: Re-run failed or trap-hit chores (then all `G1`–`G6`) in fresh temp workdirs until all 5 win conditions hold.
 7. **Final Arm A confirmation**: Record the Arm A scorecard next to the frozen rows.
+
+> **Suite expansion note:** `G5`–`G6` were added after the baseline runs below.
+> The frozen tables in this document cover the original `G1`–`G4` set. Run one
+> fresh baseline pass on the expanded suite before scoring new changes.
 
 ## Current Arm A Results (deepseek-v4.1-flash 1214, `variant: low`)
 
