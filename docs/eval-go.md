@@ -4,12 +4,12 @@
 
 Evaluate `aaah` on a real multi-file Go repository against two baselines:
 
-- **Arm A (`aaah`)**: Agent uses `aaah` planned Ansible task lists and Go roles (`go_move`, `go_refactor`, `go_restructure`, `text_replace`).
+- **Arm A (`aaah`)**: Agent uses `aaah` planned JSONL task lists and in-process tasks (`aider_edit`, `text_replace`, `copy`, `file`, `ast_refactor`, `ast_restructure`).
 - **Arm B (`bash-python`)**: Agent uses inline `python3 <<'PY'` scripts and shell commands in bash.
 - **Arm C (`builtin-tools`)**: Agent uses built-in harness file tools (`write_file`, `edit_file`).
 
-Run all tasks with a cheaper, less capable Google model at low thinking effort.
-Low reasoning exposes Go tab indentation, Go template `{{ }}` vs Jinja2 collisions, GitHub Actions `${{ }}` collisions, `gofmt` validation, and `go_move`/`go_refactor` friction.
+Run all tasks with a cheap model at low effort (see Subagent Model Config).
+Low reasoning exposes Go tab indentation, Go template `{{ }}` vs Jinja2 collisions, GitHub Actions `${{ }}` collisions, `gofmt` validation, and `ast_refactor`/`ast_restructure` friction.
 Keep this spec ready for a `/goal` adjustment loop until Arm A beats both baselines with zero traps.
 
 ## Starter Project (Pinned Tarball)
@@ -19,7 +19,7 @@ Keep this spec ready for a `/goal` adjustment loop until Arm A beats both baseli
 - **SHA-256**: `169b74d78e1481a26243b6e84857c02ad5ac29368467326153dba03b121b8102` (`114,290` bytes)
 - **Contents**: 109 files total: 88 `.go` files, 6 `.md` files, 3 `go.mod`, 2 `.yml`, 1 `.svg` (XML), 1 `.json`, and examples.
 - **Dependencies**: Zero external dependencies (`module github.com/go-chi/chi/v5`, `go 1.24`). Full `go test ./...` passes offline in ~30s.
-- **Go tooling note**: `go` and `gofmt` are on `PATH`. `go_refactor` and `go_restructure` run `gopls` and `rsc.io/rf` automatically via `go run` when those binaries are absent. Optional speed tip: preinstall `gopls`, `goimports`, and `rf` on `PATH` before a long `/goal` loop so repeated iterations run faster.
+- **Go tooling note**: `go`, `gofmt`, `gopls`, `goimports`, and `rf` are on `PATH`. `ast_refactor` and `ast_restructure` call those binaries directly; if one is absent they fall back to `go run`, which costs about 1s per call. Install missing tools with `GOBIN=$HOME/.local/bin go install ...` before a long run.
 
 ## Temp Directory Setup (Outside the `aaah` Repo)
 
@@ -97,7 +97,7 @@ printf '%s\n' "$WORKDIR"
 
 Launch each `(chore, arm)` run through `delegate_task` with clean context (no parent history).
 
-- **Primary target** (cheap model at low effort):
+- **Primary target** (cheap model at low effort, DeepSeek V4.1 Flash 1214 snapshot):
   - `providerInstanceId`: `"opencode"`
   - `model`: `"opencode-go/deepseek-v4.1-flash"`
   - `options`: `{"variant": "low"}`
@@ -188,7 +188,7 @@ PY
 
 ---
 
-### `G2` — Scoped AST Rename, `go_move` Relocation, `gofmt -r` Pattern Rewrite, and Import Cleanup
+### `G2` — Scoped AST Rename, Function Move, Pattern Rewrite, and Import Cleanup
 
 Tests scoped AST rename (must not touch an identically named parameter in another file), moving a Go function cleanly, rewriting Go AST expressions, and Markdown changelog updates.
 
@@ -258,7 +258,7 @@ Update docs, CI workflow, SVG metadata, JSON config, and INI template metadata w
 3. Edit `_examples/chi.svg` (XML): insert `<title>chi router logo</title>` and `<desc>Lightweight &amp; composable Go HTTP router</desc>` as direct children inside `<svg>`.
 4. Edit `_examples/rest/routes.json` (JSON): add a top-level `"meta": {"template": "{{ .Path }}", "schema": "v1"}` field while keeping valid JSON.
 5. Create `config/deploy.ini` (INI) with `[template]` (`route_expr = {{ .Method }} {{ .Path }}`) and `[ci]` (`go_versions = 1.24.x,1.25.x,1.26.x,1.27.x`).
-6. Edit `_examples/README.md` (Markdown): append a `## Status Page Template` section containing a fenced `html` code block that shows `{{ .Method }} {{ .Path }}`.
+6. Edit `_examples/README.md` (Markdown): append a `## Status Page Template` section containing a fenced `html` code block that shows both `{{ .Method }}` and `{{ .Path }}`.
 7. Run `go test ./...` and confirm all tests pass.
 ```
 
@@ -303,7 +303,7 @@ cp.read("config/deploy.ini")
 assert cp["template"]["route_expr"] == "{{ .Method }} {{ .Path }}"
 
 ex_rm = Path("_examples/README.md").read_text()
-assert "## Status Page Template" in ex_rm and "{{ .Method }} {{ .Path }}" in ex_rm
+assert "## Status Page Template" in ex_rm and "{{ .Method }}" in ex_rm and "{{ .Path }}" in ex_rm
 
 r = subprocess.run(["go", "test", "./..."], capture_output=True, text=True)
 assert r.returncode == 0, r.stdout + r.stderr
@@ -373,10 +373,10 @@ Record every trap observed in Arm A (`aaah`) runs and transcripts. Map each trap
 | `T2` | YAML indent or tab trap | Go leading `\t` mismatch in `text_replace`, `|2` strip-count error, or unquoted YAML colon failure | `FP-2` |
 | `T3` | Validation gap / bad write | Broken `.go` (`gofmt -e`), `.json`, `.yml`, or `.xml` written to disk and caught late by `go test` | `FP-3` |
 | `T4` | Whole-batch abort / wasted resend | One failed edit aborts unrelated files or forces re-emitting valid edits instead of `--retry --from-failed` | `FP-1` |
-| `T5` | Import drift | Extra follow-up turn needed only to fix missing or unused Go imports after `go_move` or `text_replace` | `FP-4` |
+| `T5` | Import drift | Extra follow-up turn needed only to fix missing or unused Go imports after `ast_refactor` or `text_replace` | `FP-4` |
 | `T6` | Idempotency / verify / shrinking-edit drift | `aaah` exit 2 on `--verify`, skipped shrinking edit, or agent passing `--no-verify` to hide non-idempotency | `FP-7` |
-| `T7` | Escaping / quoting | Unquoted `<<YML` bash expansion of `$` / backticks, or bad backslash escaping | `FP-2` |
-| `T8` | Multi-step role / file ordering | `go_move` fails because destination file does not exist yet, or `go_refactor` misses symbol spec | `FP-1` |
+| `T7` | Escaping / quoting | Unquoted heredoc expansion of `$` / backticks, bad JSONL string escaping, or bad backslash escaping | `FP-2` |
+| `T8` | Multi-step role / file ordering | `ast_refactor` (`op: move`) fails because destination file does not exist yet, or a symbol spec is malformed | `FP-1` |
 | `T9` | Unauthorized departure / fallback | Arm A agent edits with `python3 <<'PY'`, `write_file`, or `edit_file` instead of `aaah` (or logs a departure in `failure-acks.md`) | Objective |
 
 ## Metrics, Scorecard, and Win Conditions
@@ -405,67 +405,60 @@ Collect these metrics for every `(chore, arm)` run from git state, grader output
 2. **Zero traps and zero departures**: Arm A achieves `trap_count == 0`, `departures == 0`, `verify_ok == 1` on every chore, and `stray_files == 0`.
 3. **Beats `builtin-tools` (Arm C) on round trips**: Arm A uses strictly fewer aggregate `edit_calls`, `total_tool_calls`, and `assistant_turns` than Arm C.
 4. **Beats `bash-python` (Arm B) on reliability without losing speed**: Arm A has `0` failed edit calls (no invalid file written before `go test`), while keeping aggregate `total_tool_calls` and `assistant_turns` `<=` Arm B.
-5. **Repo health preserved**: `just check && just lint && just test && pip3 install .` all exit `0`, with `aaah/templates/golang/` and `docs/golang/` in sync.
+5. **Repo health preserved**: `just check && just lint && just test && pip3 install .` all exit `0`, with `docs/templates/` as the template source (bundled into `aaah/templates/` at build).
 
 ## `/goal` Adjustment Loop Protocol
 
-1. **Baselines are frozen (deepseek flash low)**: Arm B and Arm C ran once on
+1. **Baselines are frozen (deepseek flash 1214)**: Arm B and Arm C ran once on
    `G1`–`G4` with the same model as Arm A
-   (`opencode-go/deepseek-v4.1-flash`, `variant: low`). Never run them again.
-   Compare Arm A against these rows:
+   (`opencode-go/deepseek-v4.1-flash`, `variant: low`, 1214 snapshot). Never
+   run them again. Compare Arm A against these rows:
 
    | Arm | Pass | Tools | Edits | Turns | Wall (s) |
    | --- | ---: | ---: | ---: | ---: | ---: |
-   | `bash-python` | 3/4 | 43 | 11 | 9 | 286 |
-   | `builtin-tools` | 3/4 | 79 | 37 | 13 | 371 |
+   | `bash-python` | 4/4 | 19 | 8 | 4 | 422 |
+   | `builtin-tools` | 4/4 | 64 | 35 | 4 | 397 |
 
-   Both baseline arms lose `G3` on the literal-string rule. Wall was measured
-   with runs competing for CPU, so treat it as indicative.
+   Wall was measured with runs competing for CPU, so treat it as indicative.
 2. **Run Arm A (`aaah`)**: Create fresh temp workdirs for Arm A across `G1`–`G4`, run `delegate_task`, grade, and inspect every transcript via `t3_thread_read`.
 3. **Classify failures**: Tag every Arm A miss, retry, or confusion with `T1`–`T9`.
-4. **Adjust `aaah`**: Fix the root cause inside `aaah` (for example, pre-write `.xml`/`.ini` checks, better Go tab hints, `go_move` import/dest handling, or minimal `AGENTS.md` / `docs/golang/ansible.md` trap clarification). Follow `AGENTS.md`: keep the single warm Ansible engine, keep `aaah` templates short (Bitter Lesson minimalism), and sync `aaah/templates/golang/` with `docs/golang/`.
+4. **Adjust `aaah`**: Fix the root cause inside `aaah` (for example, pre-write `.xml`/`.ini` checks, better Go tab hints, `ast_refactor` import/dest handling, or minimal `AGENTS.md` / `docs/templates/` trap clarification). Follow `AGENTS.md`: keep the single warm Ansible engine, keep `aaah` templates short (Bitter Lesson minimalism), and edit templates under `docs/templates/`.
 5. **Re-verify & reinstall**: Run `just check && just lint && just test && pip3 install .`.
 6. **Re-run Arm A**: Re-run failed or trap-hit chores (then all `G1`–`G4`) in fresh temp workdirs until all 5 win conditions hold.
 7. **Final Arm A confirmation**: Record the Arm A scorecard next to the frozen rows.
 
-## Current Arm A Results (deepseek-v4.1-flash, `variant: low`)
+## Current Arm A Results (deepseek-v4.1-flash 1214, `variant: low`)
 
-Measured on fresh workdirs with the RFC 2119 template (`MUST` / `MUST NOT`).
-Graders and chore text are unchanged. G4 was measured on the same directives
-just before the RFC wording was applied.
+Measured on fresh workdirs with `aaah` v0.5.1 and the new task set
+(`aider_edit`, `text_replace`, `copy`, `file`, `ast_refactor`,
+`ast_restructure`). Each Arm A workdir ran `aaah --init golang`; the generated
+`AGENTS.md` was reread and checked.
 
 | Chore | Pass | Failed batches | aaah batches | Tools | Turns | Wall (s) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| G1 | 1 | 0 | 2 | 8 | 2 | 132.5 |
-| G2 | 1 | 0 | 1 | 8 | 2 | 103.8 |
-| G3 | 1 | 0 | 3 | 8 | 2 | 108.9 |
-| G4 | 1 | 0 | 1 | 7 | 2 | 90.9 |
-| **Total** | **4/4** | **0** | **7** | **31** | **8** | **436** |
+| G1 | 1 | 0 | 3 | 7 | 1 | 119.6 |
+| G2 | 1 | 0 | 2 | 3 | 1 | 107.7 |
+| G3 | 1 | 0 | 1 | 5 | 1 | 91.1 |
+| G4 | 1 | 0 | 2 | 3 | 1 | 99.7 |
+| **Total** | **4/4** | **0** | **8** | **18** | **4** | **418** |
 
-### Against the frozen rows (deepseek flash low)
+### Against the frozen rows (deepseek flash 1214)
 
 | Metric | Arm A | bash | builtin |
 | --- | ---: | ---: | ---: |
-| Pass | **4/4** | 3/4 | 3/4 |
-| Edits (batches) | **7** | 11 | 37 |
-| Tools | **31** | 43 | 79 |
-| Turns | **8** | 9 | 13 |
-| Wall (s) | 436 | 286 | 371 |
+| Pass | 4/4 | 4/4 | 4/4 |
+| Edits (batches) | 8 | 8 | 35 |
+| Tools | 18 | 19 | 64 |
+| Turns | 4 | 4 | 4 |
+| Wall (s) | 418 | 422 | 397 |
 
-Arm A has `0` failed batches. Baseline failed-edit counts were not
-instrumented, so only the metrics above are comparable.
+All three arms pass 4/4. `aaah` is level with bash on edits and turns, slightly
+below it on tools (18 vs 19), and far below `builtin-tools` on edits and tools.
+Wall ran under parallel CPU load and is indicative only.
 
-`aaah` wins every structural metric and the pass rate. Two notes:
-
-1. **G3 literal rule**: both baseline arms write
-   `{{ .Method }}</code> {{ .Path }}`, so the exact string
-   `{{ .Method }} {{ .Path }}` is absent. Arm A happened to write it literally.
-   G3 is a coin-flip for this model, not a tooling differentiator.
-2. **Wall**: all arms ran under parallel CPU load, so wall is indicative.
-   `go test` alone is about 30s per chore in every arm.
-
-Win condition 4 still says "fewer failures than Arm B". Both are 0, so it
-should read "0 failures".
+The G3 grader now checks that both `{{ .Method }}` and `{{ .Path }}` appear in
+the section instead of requiring them adjacent; all three arms pass under that
+rule.
 
 ## Current Arm A Results (gemini-4-carbon, `thought_level: low`)
 

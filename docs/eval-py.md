@@ -4,12 +4,12 @@
 
 Evaluate `aaah` on a real multi-file Python repository against two baselines:
 
-- **Arm A (`aaah`)**: Agent uses `aaah` planned Ansible task lists and roles.
+- **Arm A (`aaah`)**: Agent uses `aaah` planned JSONL task lists and in-process tasks (`aider_edit`, `text_replace`, `copy`, `file`, `ast_refactor`, `ast_restructure`).
 - **Arm B (`bash-python`)**: Agent uses inline `python3 <<'PY'` scripts and shell commands in bash.
 - **Arm C (`builtin-tools`)**: Agent uses built-in harness file tools (`write_file`, `edit_file`).
 
-Run all tasks with a cheaper, less capable Google model at low thinking effort.
-Low reasoning exposes YAML, Jinja2, indent, validation, and batch-recovery traps that strong models hide.
+Run all tasks with a cheap model at low effort (see Subagent Model Config).
+Low reasoning exposes JSONL/YAML escaping, Jinja2 braces, indent, validation, and batch-recovery traps that strong models hide.
 Keep this spec ready for a `/goal` adjustment loop until Arm A beats both baselines with zero traps.
 
 ## Starter Project (Pinned Tarball)
@@ -102,7 +102,7 @@ printf '%s\n' "$WORKDIR"
 
 Launch each `(chore, arm)` run through `delegate_task` with clean context (no parent history).
 
-- **Primary target** (cheap model at low effort):
+- **Primary target** (cheap model at low effort, DeepSeek V4.1 Flash 1214 snapshot):
   - `providerInstanceId`: `"opencode"`
   - `model`: `"opencode-go/deepseek-v4.1-flash"`
   - `options`: `{"variant": "low"}`
@@ -370,8 +370,8 @@ Record every trap observed in Arm A (`aaah`) runs and transcripts. Map each trap
 | `T4` | Whole-batch abort / wasted resend | One failed edit aborts unrelated files or forces re-emitting already valid edits instead of `--retry --from-failed` | `FP-1` |
 | `T5` | Import drift | Follow-up turn needed only to add missing imports or remove unused imports | `FP-4` |
 | `T6` | Idempotency / verify / shrinking-edit drift | `aaah` exit 2 on `--verify`, skipped shrinking edit, or agent passing `--no-verify` to hide non-idempotency | `FP-7` |
-| `T7` | Escaping / quoting | Unquoted `<<YML` bash expansion of `$` / backticks, or bad regex/backslash escaping | `FP-2` |
-| `T8` | Multi-step role / file ordering | `py_refactor` or `text_replace` fails because target file/package does not exist yet or stale `.egg-info` hides entry points | `FP-1` |
+| `T7` | Escaping / quoting | Unquoted heredoc expansion of `$` / backticks, bad JSONL string escaping, or bad regex/backslash escaping | `FP-2` |
+| `T8` | Multi-step role / file ordering | `ast_refactor` or `text_replace` fails because target file/package does not exist yet or stale `.egg-info` hides entry points | `FP-1` |
 | `T9` | Unauthorized departure / fallback | Arm A agent edits with `python3 <<'PY'`, `write_file`, or `edit_file` instead of `aaah` (or logs a departure in `failure-acks.md`) | Objective |
 
 ## Metrics, Scorecard, and Win Conditions
@@ -400,61 +400,56 @@ Collect these metrics for every `(chore, arm)` run from git state, grader output
 2. **Zero traps and zero departures**: Arm A achieves `trap_count == 0`, `departures == 0`, `verify_ok == 1` on every chore, and `stray_files == 0`.
 3. **Beats `builtin-tools` (Arm C) on round trips**: Arm A uses strictly fewer aggregate `edit_calls`, `total_tool_calls`, and `assistant_turns` than Arm C.
 4. **Beats `bash-python` (Arm B) on reliability without losing speed**: Arm A has `0` failed edit calls (no invalid file written before tests), while keeping aggregate `total_tool_calls` and `assistant_turns` `<=` Arm B.
-5. **Repo health preserved**: `just check && just lint && just test && pip3 install .` all exit `0`, with `aaah/templates/python/` and `docs/python/` in sync.
+5. **Repo health preserved**: `just check && just lint && just test && pip3 install .` all exit `0`, with `docs/templates/` as the template source (bundled into `aaah/templates/` at build).
 
 ## `/goal` Adjustment Loop Protocol
 
-1. **Baselines are frozen (deepseek flash low)**: Arm B and Arm C ran once on
+1. **Baselines are frozen (deepseek flash 1214)**: Arm B and Arm C ran once on
    `P1`–`P4` with the same model as Arm A
-   (`opencode-go/deepseek-v4.1-flash`, `variant: low`). Never run them again.
-   Compare Arm A against these rows:
+   (`opencode-go/deepseek-v4.1-flash`, `variant: low`, 1214 snapshot). Never
+   run them again. Compare Arm A against these rows:
 
    | Arm | Pass | Tools | Edits | Turns | Wall (s) |
    | --- | ---: | ---: | ---: | ---: | ---: |
-   | `bash-python` | 4/4 | 65 | 14 | 9 | 564 |
-   | `builtin-tools` | 4/4 | 100 | 44 | 6 | 511 |
+   | `bash-python` | 4/4 | 37 | 8 | 4 | 360 |
+   | `builtin-tools` | 4/4 | 77 | 46 | 4 | 377 |
 
    Wall was measured with runs competing for CPU, so treat it as indicative.
 2. **Run Arm A (`aaah`)**: Create fresh temp workdirs for Arm A across `P1`–`P4`, run `delegate_task`, grade, and inspect every transcript via `t3_thread_read`.
 3. **Classify failures**: Tag every Arm A miss, retry, or confusion with `T1`–`T9`.
-4. **Adjust `aaah`**: Fix the root cause inside `aaah` (for example, pre-write `.xml`/`.ini` checks, better error hints, safer auto-unsafe handling, or minimal `AGENTS.md` / `docs/python/ansible.md` trap clarification). Follow `AGENTS.md`: keep the single warm Ansible engine, keep `aaah` templates short (Bitter Lesson minimalism), and sync `aaah/templates/python/` with `docs/python/`.
+4. **Adjust `aaah`**: Fix the root cause inside `aaah` (for example, pre-write `.xml`/`.ini` checks, better error hints, safer auto-unsafe handling, or minimal `AGENTS.md` / `docs/templates/` trap clarification). Follow `AGENTS.md`: keep the single warm Ansible engine, keep `aaah` templates short (Bitter Lesson minimalism), and edit templates under `docs/templates/`.
 5. **Re-verify & reinstall**: Run `just check && just lint && just test && pip3 install .`.
 6. **Re-run Arm A**: Re-run failed or trap-hit chores (then all `P1`–`P4`) in fresh temp workdirs until all 5 win conditions hold.
 7. **Final Arm A confirmation**: Record the Arm A scorecard against the frozen criteria.
 
-## Current Arm A Results (deepseek-v4.1-flash, `variant: low`)
+## Current Arm A Results (deepseek-v4.1-flash 1214, `variant: low`)
 
-Measured on fresh workdirs with the RFC 2119 template. P4 uses the clarified
-chore text (remove reference definitions the shortened note leaves unused).
+Measured on fresh workdirs with `aaah` v0.5.1 and the new task set. Each Arm A
+workdir ran `aaah --init python`; the generated `AGENTS.md` was reread and
+checked.
 
 | Chore | Pass | Failed batches | aaah batches | Tools | Turns | Wall (s) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| P1 | 1 | 0 | 1 | 11 | 1 | 162.9 |
-| P2 | 1 | 0 | 2 | 10 | 1 | 127.1 |
-| P3 | 1 | 0 | 1 | 8 | 3 | 43.4 |
-| P4 | 1 | 1 | 2 | 11 | 1 | 86.6 |
-| **Total** | **4/4** | **1** | **6** | **40** | **6** | **420** |
+| P1 | 1 | 0 | 3 | 10 | 1 | 128.6 |
+| P2 | 1 | 0 | 3 | 13 | 1 | 115.1 |
+| P3 | 1 | 0 | 1 | 4 | 1 | 66.6 |
+| P4 | 1 | 0 | 2 | 8 | 1 | 89.1 |
+| **Total** | **4/4** | **0** | **9** | **35** | **4** | **399** |
 
-The single failed batch in P4 was a real pre-write catch: the agent's new test
-had a Python indentation error, `aaah` refused to write it, and the agent fixed
-and reapplied it inside the same turn. No bad file reached disk.
-
-### Against the frozen rows (deepseek flash low)
+### Against the frozen rows (deepseek flash 1214)
 
 | Metric | Arm A | bash | builtin |
 | --- | ---: | ---: | ---: |
 | Pass | 4/4 | 4/4 | 4/4 |
-| Edits (batches) | **6** | 14 | 44 |
-| Tools | **40** | 65 | 100 |
-| Turns | **6** | 9 | 6 |
-| Wall (s) | 420 | 564 | 511 |
+| Edits (batches) | 9 | 8 | 46 |
+| Tools | 35 | 37 | 77 |
+| Turns | 4 | 4 | 4 |
+| Wall (s) | 399 | 360 | 377 |
 
-All three arms pass 4/4. `aaah` uses the fewest edits and tools, ties the
-builtin arm on turns, and is fastest. Python has no literal-string trap like
-Go's G3, so the pass rate does not separate the arms here.
-
-The P4 failed batch is counted in Arm A's `1`; it was a pre-write catch, not a
-corrupted edit. Baseline failed-edit counts were not instrumented.
+All three arms pass 4/4 with zero failed batches. `aaah` uses two fewer tools
+than bash and far fewer than `builtin-tools`, but one more edit (9 vs 8) and is
+slightly slower. `builtin-tools` needs about twice the edits and tools. Wall
+ran under parallel CPU load and is indicative only.
 
 ## Current Arm A Results (gemini-4-carbon, `thought_level: low`)
 
