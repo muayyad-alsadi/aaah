@@ -206,45 +206,43 @@ See [docs/traps.md](docs/traps.md) for the full breakdown.
 ## Evaluation Results
 
 We evaluated `aaah` (Arm A) against inline bash/`python3 <<'PY'` scripts
-(Arm B) and built-in `write_file`/`edit_file` tools (Arm C) across four
-multi-file chores each on two real open-source repositories, using low-effort
-models to expose every harness trap.
+(Arm B) and built-in `write_file`/`edit_file` tools (Arm C) on real-world,
+multi-file feature chores in two existing applications, using low-effort
+models. Chores are outcome goals (accounts + ZIP validation + sessions, tags
++ search, profiles + password change, comments + permissions) with
+deterministic SQLite-schema, HTTP-flow, permission, and test-suite checks.
+All runs finished within the 5-minute budget.
 
-### Go (`go-chi/chi` v5.5.0, chores G1–G4 — [docs/eval-go.md](docs/eval-go.md))
-
-| Model | Metric | `aaah` (Arm A) | `bash-python` (Arm B) | `builtin-tools` (Arm C) |
-| --- | --- | ---: | ---: | ---: |
-| `deepseek-v4.1-flash` (low) | Pass | **4/4** | 3/4 | 3/4 |
-| `deepseek-v4.1-flash` (low) | Edit calls | **7** | 11 | 37 |
-| `deepseek-v4.1-flash` (low) | Total tools | **31** | 43 | 79 |
-| `deepseek-v4.1-flash` (low) | Turns | **8** | 9 | 13 |
-| `gemini-4-carbon` (low) | Pass | 4/4 | 4/4 | 4/4 |
-| `gemini-4-carbon` (low) | Edit calls | 9 | 4 | 28 |
-| `gemini-4-carbon` (low) | Total tools | 50 | 42 | 68 |
-| `gemini-4-carbon` (low) | Turns | **4** | **4** | 13 |
-
-### Python (`Python-Markdown` 3.11.4, chores P1–P4 — [docs/eval-py.md](docs/eval-py.md))
+### Go (`emarifer/go-htmx-demo`, chores G1–G2 — [docs/eval-go.md](docs/eval-go.md))
 
 | Model | Metric | `aaah` (Arm A) | `bash-python` (Arm B) | `builtin-tools` (Arm C) |
 | --- | --- | ---: | ---: | ---: |
-| `deepseek-v4.1-flash` (low) | Pass | 4/4 | 4/4 | 4/4 |
-| `deepseek-v4.1-flash` (low) | Edit calls | **6** | 14 | 44 |
-| `deepseek-v4.1-flash` (low) | Total tools | **40** | 65 | 100 |
-| `deepseek-v4.1-flash` (low) | Turns | **6** | 9 | **6** |
-| `gemini-4-carbon` (low) | Pass | 4/4 | 4/4 | 4/4 |
-| `gemini-4-carbon` (low) | Edit calls | 8 | 6 | 27 |
-| `gemini-4-carbon` (low) | Total tools | **44** | 101 | 104 |
-| `gemini-4-carbon` (low) | Turns | **6** | 8 | 11 |
+| `deepseek-v4.1-flash` (low) | Pass | 2/2 | 2/2 | 2/2 |
+| `deepseek-v4.1-flash` (low) | Edit calls | **5** | 7 | 34 |
+| `deepseek-v4.1-flash` (low) | Total tools | 15 | 14 | 45 |
+| `deepseek-v4.1-flash` (low) | Turns | 15 | 15 | 24 |
+| `deepseek-v4.1-flash` (low) | Wall (s) | 410.9 | 266.1 | 282.8 |
 
-On `deepseek-v4.1-flash` P4, `aaah`'s pre-write Python validator caught an
-indentation error before writing to disk, and the agent fixed it in the same
-turn. Across all 16 Arm A runs, zero corrupt files reached disk and zero stray
-files remained in `git status`.
+### Python (`pallets/flask` 3.1.3 tutorial, chores P1–P2 — [docs/eval-py.md](docs/eval-py.md))
 
-In a live production Go feature session (`fs-relay-router`, 22 files changed),
-`aaah` ran 11 batches for 32 file operations with **0/11 failures** (saving 21
-tool calls vs single-file edit tools) and motivated adding `aider_edit` to
-eliminate inline JSON escaping on multi-line edits.
+| Model | Metric | `aaah` (Arm A) | `bash-python` (Arm B) | `builtin-tools` (Arm C) |
+| --- | --- | ---: | ---: | ---: |
+| `deepseek-v4.1-flash` (low) | Pass | 2/2 | 2/2 | 2/2 |
+| `deepseek-v4.1-flash` (low) | Edit calls | **4** | 5 | 24 |
+| `deepseek-v4.1-flash` (low) | Total tools | 15 | **11** | 59 |
+| `deepseek-v4.1-flash` (low) | Turns | 16 | **11** | 20 |
+| `deepseek-v4.1-flash` (low) | Wall (s) | 221.8 | 103.3 | 154.2 |
+
+Across the four feature chores, `aaah` used **9 edit batches vs 58** for
+builtin-tools and **30 total tool calls vs 104**, with all three arms passing
+4/4. Against bash-python, `aaah` used fewer edit calls (9 vs 12) but more
+tools/turns/wall on these 2-minute-to-4-minute features; all `aaah` runs
+stayed under 5 minutes (max 260.5 s). Go `aaah` had zero failed batches;
+Python `aaah` had three malformed/atomic-retry batches, all recovered with
+fresh batches and **zero partial writes** (the atomic preflight reported
+`0 files written`). No unauthorized tool departures or stray files remained.
+The full per-chore scorecards, trap notes, and frozen baseline protocol are in
+[docs/eval-go.md](docs/eval-go.md) and [docs/eval-py.md](docs/eval-py.md).
 
 ## Design Philosophy: One Obvious Way
 
