@@ -203,7 +203,44 @@ Stock Ansible text modules were designed for config files, not source code:
 
 See [docs/traps.md](docs/traps.md) for the full breakdown.
 
-## Evaluation Results
+## Real-world evaluation
+
+Auding the session that produce this [PR](https://github.com/muayyad-alsadi/py2apk/pull/7)
+which was about [this goal](https://github.com/muayyad-alsadi/py2apk/blob/ef39679f99494a0c23ddfb46b5ae5c6c7f26f897/goals/urlopen/goal.md)
+
+Using the prompt:
+
+```markdown
+audit this session since the start of the goal for the use of `aaah` agent tooling and ripwire graph tooling.
+Was it a net positive or a net negative compared to typical harness tooling like file edit tool?
+```
+
+**Verdict: Clear net positive** (fewer turns, atomic multi-file writes, and better failure diagnostics that prevented a silent layout bug).
+
+- Used in **10 commands** across **15 files** (zero built-in `edit_file` / `write_file` calls).
+- **8/10 succeeded** on the first try; **2/10 failed atomically** (steps 116 and 125) and rolled back with zero partial writes.
+- **What beat typical `edit_file` / `write_file` tools:**
+  - **Turn count:** Bundled multi-file phases into single atomic calls (5 compiler files in 1 call; 2 edits + 2 new files in 1 call; 3-file quality refactor in 1 call), saving ~15–20 tool round-trips.
+  - **Fail-fast safety (step 116):** `aider_edit`'s whole-line rule rejected a lazy mid-line `SEARCH` in `docs/covered.md`. A typical substring `edit_file` would have silently spliced the new paragraph onto the same line as `` `islice(source, stop)` yields `stop` values ``.
+  - **Self-healing diagnostics (steps 116 & 125):** On both failures, `aaah` printed the closest-match diff and exact line on disk (and advised `text_replace` for the mid-line prose edit on line 81). The agent fixed both on the next turn without re-reading the files.
+  - **Pre-write validation:** Checked `.py` and `.json` syntax before writing to disk.
+- **Remaining small gaps:**
+  - `AGENTS.md` does not explicitly state that `aider_edit` requires whole-line boundaries; adding one sentence would help agents pick `text_replace` up front for mid-line prose edits.
+  - Heredoc JSONL is slightly more verbose to write than native tool JSON.
+  - AST ops (`ast_refactor`, `ast_restructure`) were not needed in this goal because the work added new code rather than renaming or moving symbols.
+
+| Metric / Dimension | `aaah` in this goal | Typical harness (`edit_file` / `write_file`) | Net effect |
+| --- | --- | --- | --- |
+| Total edit turns | 10 (8 ok, 2 atomic retries) | ~25–30 separate calls | **Strong positive** |
+| Multi-file atomicity | All-or-nothing per batch | Per-file; partial state on failure | **Positive** |
+| Lazy mid-line edit (step 116) | Rejected atomically; prevented broken paragraph splice | Would silently corrupt `docs/covered.md` layout | **Strong positive** |
+| Stale-memory `\n` slip (step 125) | Caught slip and printed closest-match line (0 extra reads) | Bare "not found"; requires extra file read | **Positive** |
+| Pre-write validation | Automatic `.py` / `.json` parse check | None until lint or test runs | **Positive** |
+| Authoring overhead | Slightly heavier JSONL heredoc; whole-line rule not explicit in `AGENTS.md` | Simpler single-call JSON | **Minor negative** |
+| AST refactor value | Unused (no renames/moves in scope) | N/A | **Neutral** |
+
+
+## Synthetic Evaluation Results
 
 We evaluated `aaah` (Arm A) against inline bash/`python3 <<'PY'` scripts
 (Arm B) and built-in `write_file`/`edit_file` tools (Arm C) on real-world,
