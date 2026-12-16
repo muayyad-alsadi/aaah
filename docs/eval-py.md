@@ -228,9 +228,47 @@ The grader runs `python3 -m pytest -q`, then on a fresh app instance checks:
 4. **Reliability vs bash-python**: Arm A has fewer (ideally zero) failed edit calls/retries than Arm B. Small turn/wall/token overhead is acceptable when multi-file batching and edit reliability are better; the suite must not claim victory from tiny synthetic edits.
 5. **Multi-minute context is respected**: Each run completes within ~5 minutes (or is flagged `over_budget`) and `tool_output_bytes`/`context_bytes` are recorded.
 
+## First Frozen Baselines (deepseek-v4.1-flash 1214, `variant: low`)
+
+Fresh two-chore run on `P1`–`P2` with all three arms; isolated workdirs and
+pinned Flask tutorial tarball. All runs passed and stayed under the 5-minute
+budget.
+
+| Chore | Arm | Pass | Edits | Failed batches | Tools | Turns | Wall (s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| P1 | aaah | 1 | 2 | 2 | 8 | 8 | 105.3 |
+| P1 | bash-python | 1 | 2 | — | 5 | 5 | 36.1 |
+| P1 | builtin-tools | 1 | 10 | — | 25 | 8 | 60.9 |
+| P2 | aaah | 1 | 2 | 1 | 7 | 8 | 116.5 |
+| P2 | bash-python | 1 | 3 | — | 6 | 6 | 67.2 |
+| P2 | builtin-tools | 1 | 14 | — | 34 | 12 | 93.3 |
+| **Total** | **aaah** | **2/2** | **4** | **3** | **15** | **16** | **221.8** |
+| **Total** | **bash-python** | **2/2** | **5** | **—** | **11** | **11** | **103.3** |
+| **Total** | **builtin-tools** | **2/2** | **24** | **—** | **59** | **20** | **154.2** |
+
+Readout:
+
+- **vs `builtin-tools` (clear batching win)**: Arm A needs 4 edits vs 24
+  (6x fewer), 15 tools vs 59 (~4x fewer), and 16 turns vs 20. Both features
+  touch schema, routes, templates, tests + fixtures; builtin needed 10–14
+  file-change calls per chore.
+- **vs `bash-python` (mixed)**: Arm A uses fewer edit calls (4 vs 5), but more
+  tools/turns/wall (15/16/221.8 s vs 11/11/103.3 s). Bash crammed each change
+  into 2–3 inline Python scripts. All runs stayed under 5 minutes.
+- **Reliability and current fixes**: The 3 failed Arm A batches were all
+  recovered with fresh batches: `P1` hit one malformed JSONL batch plus one
+  `aider_edit` atomic mismatch (`atomic: 0 files written` — no partial
+  write), and `P2` hit one multi-line-invalid JSONL batch. This is direct
+  evidence the v0.5.2 all-or-nothing preflight worked, but failed batches
+  remain a real cost and should be triaged before claiming the zero-failure
+  win condition. 0 departures and 0 stray files.
+- **Verdict**: fresh baseline rows are now frozen. Arm A wins clearly on
+  per-file edit reliability/batching vs builtin-tools; versus bash it trades
+  extra tool/wall overhead for fewer edit calls on these 2-minute features.
+
 ## `/goal` Adjustment Loop Protocol
 
-1. **No frozen baselines for the new suite yet**: run all three arms fresh on `P1`–`P2` for the primary model and freeze those rows. Older suites are retired and not comparable.
+1. **Baselines are frozen (deepseek-v4.1-flash 1214, `P1`–`P2`)**: Arm B and Arm C ran once on the new suite and must not be re-run. Compare Arm A against the frozen rows above; older suites are retired and not comparable.
 2. **Run Arm A**: fresh workdirs with `eval_helper.py setup`, delegate the `eval_helper.py prompt`, grade with `eval_helper.py grade`, inspect transcripts for `T1`–`T9`.
 3. **Classify failures** and fix root causes in `aaah`/templates, then re-run same suite. Keep prompts outcome-based; do not add line-by-line recipes.
 4. **Record final scorecard** with pass, edits, failed edits, tools, turns, wall, tool output bytes, traps/departures, and compare against both arms.

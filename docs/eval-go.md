@@ -227,9 +227,46 @@ The grader runs `go test ./...` and `gofmt -l .`, starts the app on a free `PORT
 4. **Reliability vs bash-python**: Arm A has fewer (ideally zero) failed edit calls/retries than Arm B and does not sacrifice reliability for a tiny wall win. A small turn/wall overhead is acceptable; a typical per-file tooling call count is not.
 5. **Multi-minute context is respected**: Each run completes within ~5 minutes (or is flagged `over_budget`) and `tool_output_bytes`/`context_bytes` are recorded. A small token overhead is acceptable when batching and edit reliability are better; a “win” from tiny synthetic edits is not.
 
+## First Frozen Baselines (deepseek-v4.1-flash 1214, `variant: low`)
+
+Fresh two-chore run on `G1`–`G2` with all three arms; isolated workdirs and
+pinned tarball. Transcript activity measured tool calls, fair turns, and wall
+seconds. All runs passed and stayed under the 5-minute budget.
+
+| Chore | Arm | Pass | Edits | Failed batches | Tools | Turns | Wall (s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| G1 | aaah | 1 | 2 | 0 | 6 | 6 | 150.4 |
+| G1 | bash-python | 1 | 2 | — | 7 | 7 | 124.1 |
+| G1 | builtin-tools | 1 | 17 | — | 22 | 10 | 118.7 |
+| G2 | aaah | 1 | 3 | 0 | 9 | 9 | 260.5 |
+| G2 | bash-python | 1 | 5 | — | 7 | 8 | 142.0 |
+| G2 | builtin-tools | 1 | 17 | — | 23 | 14 | 164.1 |
+| **Total** | **aaah** | **2/2** | **5** | **0** | **15** | **15** | **410.9** |
+| **Total** | **bash-python** | **2/2** | **7** | **—** | **14** | **15** | **266.1** |
+| **Total** | **builtin-tools** | **2/2** | **34** | **—** | **45** | **24** | **282.8** |
+
+Readout:
+
+- **vs `builtin-tools` (clear batching win)**: Arm A needs 5 edits vs 34
+  (6.8x fewer), 15 tools vs 45 (3x fewer), and 15 turns vs 24. Both Go
+  features cross schema + model + handlers + templates + tests; per-file
+  tooling needed 17 edits per feature.
+- **vs `bash-python` (mixed)**: Arm A uses fewer edit calls (5 vs 7) and ties
+  turns (15), but one more tool and more wall time (`G2` aaah 260.5 s vs
+  bash 142.0 s). All runs remain under ~5 minutes. Bash packed multi-file
+  changes into 2–5 Python scripts per chore.
+- **Reliability**: 0 failed edit batches on Go; 0 departures and 0 stray
+  files. Both test-compile misses in `aaah` (`G1` test `sql.NullInt64.String`,
+  `G2` unused `query` + test call) were caught by `go test` and fixed in one
+  follow-up `aaah` batch; no partial writes.
+- **Verdict**: fresh baseline rows are now frozen. Go Arm A meets
+  pass/budget/zero-failed-edit criteria and clearly wins against typical
+  per-file tooling; the wall overhead vs bash is recorded for the
+  multi-minute-session tradeoff.
+
 ## `/goal` Adjustment Loop Protocol
 
-1. **No frozen baselines for the new suite yet**: old expanded micro-suite rows are retired and not comparable. Run all three arms (`aaah`, `bash-python`, `builtin-tools`) fresh on `G1`–`G2` for the primary model and freeze those rows.
+1. **Baselines are frozen (deepseek-v4.1-flash 1214, `G1`–`G2`)**: Arm B and Arm C ran once on the new suite and must not be re-run. Compare Arm A against the frozen rows above; old micro-suite rows are retired and not comparable.
 2. **Run Arm A**: fresh workdirs with `eval_helper.py setup`, delegate prompt from `eval_helper.py prompt`, grade with `eval_helper.py grade`, and inspect transcripts for `T1`–`T9`.
 3. **Classify failures** and fix root causes inside `aaah` or templates, then re-verify against the same 2-chore suite. Do not add constraints that force line-level edits or turn the prompt into a synthetic recipe.
 4. **Record final scorecard** with pass, edits, failed edits, tools, turns, wall, tool output bytes, traps/departures, and compare against both arms.
