@@ -25,7 +25,7 @@ class ActionModule(ActionBase):
             edits = [single]
         validate = args.get("validate")
         autofix = bool(args.get("autofix", False))
-        atomic = bool(args.get("atomic", False))
+        atomic = bool(args.get("atomic", True))
         show_diff = bool(self._play_context.diff) or os.environ.get("AAAH_DIFF") == "1"
         mode = "check" if self._play_context.check_mode else "apply"
         try:

@@ -18,6 +18,9 @@
   - Pipe JSONL (`{...}` per line) with named raw blocks (`<<< @name` …
     `>>> @name` bound via `"@key": "name"`) on stdin.
   - Runs {{DIRECT_TASKS}} directly in-process.
+  - Agents SHOULD NOT do deterministic AST edits using `aider_edit` or
+    `text_replace`, and SHOULD use AST tasks so every reference in scope
+    updates cleanly:
 {{AST_TASKS}}
   - For literal edits: `aider_edit` (`@blocks`, `autofix`?) for multi-line
     Aider `SEARCH/REPLACE` blocks (file path above each block);
@@ -30,14 +33,19 @@
   - `ast_refactor` (`op: move`) auto-creates missing destination files/folders.
   - Stores retry and undo state outside the repo (`aaah --retry
     [--from-failed]`, `aaah undo`) so `git status` stays clean.
-- Most used tasks, one batch:
 
-  ```bash
-  aaah <<'JSONL'
+One-batch example:
+
+```bash
+aaah <<'JSONL'
 {{AIDER_EXAMPLE}}
-  {"copy": {"dest": "docs/note.md", "content": "# Note\n"}}
-  {"aider_edit": {"@blocks": "b"}}
-  {"text_replace": {"edits": [{"path": "README.md", "old_text": "v1", "new_text": "v2"}]}}
+<<< @content
+# Note
+>>> @content
+{"copy": {"dest": "docs/note.md", "@content": "content"}}
+{"aider_edit": {"@blocks": "b"}, "register": "ed"}
+{"command": "just lint", "when": "ed.changed", "changed_when": false}
+{"text_replace": {"edits": [{"path": "README.md", "old_text": "v1", "new_text": "v2"}]}}
 {{AST_EXAMPLES}}
-  JSONL
-  ```
+JSONL
+```

@@ -955,13 +955,13 @@ def _state_paths() -> tuple[Path, Path]:
     from aaah.fast import state_dir
 
     base = state_dir()
-    return base / "last.yml", base / "last.meta.json"
+    return base / "last.jsonl", base / "last.meta.json"
 
 
 def _save_failed_run(source: str, meta_tmp: Path, *, verify: bool, extra_args: list[str]) -> None:
-    last_yml, last_meta = _state_paths()
-    last_yml.parent.mkdir(parents=True, exist_ok=True)
-    last_yml.write_text(source, encoding="utf-8")
+    last_file, last_meta = _state_paths()
+    last_file.parent.mkdir(parents=True, exist_ok=True)
+    last_file.write_text(source, encoding="utf-8")
     meta: dict[str, Any] = {"verify": verify, "args": extra_args}
     if meta_tmp.is_file():
         with contextlib.suppress(json.JSONDecodeError):
@@ -970,20 +970,21 @@ def _save_failed_run(source: str, meta_tmp: Path, *, verify: bool, extra_args: l
     ft = int(meta.get("failed_task") or 0)
     if ft > 0:
         print(
-            f"> saved {last_yml} (failed at t{ft}); fix it and run "
-            f"'aaah --retry' (or 'aaah --retry --from-failed')",
+            f"> saved {last_file} (failed at t{ft}); fix {last_file} with aaah and run "
+            f"'aaah --retry --from-failed' (or 'aaah --retry')",
             file=sys.stderr,
         )
     else:
         print(
-            f"> saved {last_yml}; fix it and run 'aaah --retry'",
+            f"> saved {last_file}; fix {last_file} with aaah and run 'aaah --retry'",
             file=sys.stderr,
         )
 
 
 def _clear_failed_run() -> None:
-    last_yml, last_meta = _state_paths()
-    last_yml.unlink(missing_ok=True)
+    last_file, last_meta = _state_paths()
+    last_file.unlink(missing_ok=True)
+    last_file.with_suffix(".yml").unlink(missing_ok=True)
     last_meta.unlink(missing_ok=True)
 
 
@@ -1157,9 +1158,11 @@ def main(argv: list[str], *, stdin_bytes: bytes | None = None) -> None:
         use_stdin = False
 
         if opts["retry"]:
-            last_yml, last_meta = _state_paths()
-            if not last_yml.is_file():
-                sys.exit(f"aaah --retry: no saved failed batch ({last_yml})")
+            last_file, last_meta = _state_paths()
+            if not last_file.is_file() and last_file.with_suffix(".yml").is_file():
+                last_file = last_file.with_suffix(".yml")
+            if not last_file.is_file():
+                sys.exit(f"aaah --retry: no saved failed batch ({last_file})")
             saved_meta: dict[str, Any] = {}
             if last_meta.is_file():
                 saved_meta = json.loads(last_meta.read_text(encoding="utf-8"))
@@ -1173,8 +1176,8 @@ def main(argv: list[str], *, stdin_bytes: bytes | None = None) -> None:
                 )
             if "--verify" not in argv and "--no-verify" not in argv:
                 verify = bool(saved_meta.get("verify", verify))
-            stdin_source = last_yml.read_text(encoding="utf-8")
-            trigger = str(last_yml.resolve())
+            stdin_source = last_file.read_text(encoding="utf-8")
+            trigger = str(last_file.resolve())
             patch(
                 stdin_source,
                 trigger=trigger,
@@ -1234,7 +1237,13 @@ def main(argv: list[str], *, stdin_bytes: bytes | None = None) -> None:
                 if use_stdin and stdin_source is not None:
                     _save_failed_run(stdin_source, meta_tmp, verify=verify, extra_args=orig_args)
                 raise SystemExit(rc2)
-        if use_stdin:
+        last_file, _ = _state_paths()
+        edited_saved = (
+            not opts["retry"]
+            and stdin_source is not None
+            and (str(last_file) in stdin_source or str(last_file.resolve()) in stdin_source)
+        )
+        if use_stdin and not edited_saved:
             _clear_failed_run()
     finally:
         os.environ.pop("AAAH_META_FILE", None)

@@ -30,9 +30,10 @@ plus a small set of source-code roles we had to add:
   blocks (zero JSON escaping, zero unified-diff indent shift or `@@` count
   traps, CRLF and EOF safe).
 - **AST refactoring roles**: unified `ast_refactor` and `ast_restructure`
-  roles for project-wide renames, moves, extracts, imports, and pattern
-  rewrites across Python (`rope`), Go (`gopls`, `gofmt -r`, `rf`), and JS/TS
-  (`typescript`).
+  roles for deterministic AST refactors (renames—including local variables—moves,
+  signature changes, imports, and pattern rewrites) across Python (`rope`), Go
+  (`gopls`, `gofmt -r`, `rf`), and JS/TS (`typescript`) — updating every
+  reference in scope reliably instead of relying on an LLM to find them.
 
 ## Install
 
@@ -97,6 +98,15 @@ aaah undo
 aaah --roles
 aaah site-playbook.yml
 ```
+
+**Failure and commit mechanics:** Both `aider_edit` and `text_replace` default
+to `atomic: true` (all-or-nothing preflight: every block or edit is matched and
+syntax-checked in memory first, zero files are written if anything fails, and
+every failing block or edit is reported in one pass). Pass `"atomic": false` to
+opt into per-file commits. On any failure, `aaah` saves the batch to
+`last.jsonl` outside the repo; you can patch `last.jsonl` with `aaah` itself
+(without clearing it) and run `aaah --retry --from-failed` to resume from the
+failed task.
 
 ## Using `aaah` with Coding Agents
 
@@ -186,7 +196,10 @@ Stock Ansible text modules were designed for config files, not source code:
     `replace_all: true`, or files containing literal conflict markers.
   - **AST refactoring roles**: unified `ast_refactor` and `ast_restructure`
     roles for Python (`rope`), Go (`gopls`, `gofmt -r`, `rsc.io/rf`), and
-    JS/TS (`typescript`) update all callers and imports across the project.
+    JS/TS (`typescript`) perform deterministic AST refactors (renames—including
+    local variables—moves, signature updates, and pattern rewrites) so every
+    reference and import in scope updates cleanly, instead of giving the LLM a
+    second way to do edits like `extract` that `aider_edit` handles better.
 
 See [docs/traps.md](docs/traps.md) for the full breakdown.
 
@@ -243,6 +256,10 @@ per operation:
 - Direct in-process task names (not `include_role` or `blockinfile`).
 - `aider_edit` for multi-line full-line blocks (path always in the body) and
   `text_replace` for exact substring edits (`replace_all` lives only here).
+- `ast_refactor` and `ast_restructure` for deterministic AST refactors
+  (`rename`—including single-file variable renames—`move`, `signature`, pattern
+  rewrites) where the AST tool updates every reference in scope—not as an
+  alternate way to do edits like `extract` that `aider_edit` handles better.
 - Automatic `--check` and pre-write validation without advertising bypass flags
   (`--no-verify`, `validate: false`) that tempt agents to skip checks on error.
 

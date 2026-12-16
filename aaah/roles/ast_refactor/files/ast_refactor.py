@@ -63,6 +63,36 @@ _BACKEND_FILES: dict[str, str] = {
 
 _MOD_CACHE: dict[str, ModuleType] = {}
 
+_OP_EXAMPLES: dict[str, str] = {
+    "rename": '{"ast_refactor": {"op": "rename", "path": "pkg/cli.py", "symbol": "old_name", "to": "new_name"}}',
+    "move": '{"ast_refactor": {"op": "move", "path": "pkg/a.py", "symbol": "helper", "to": "pkg/b.py"}}',
+    "move_file": '{"ast_refactor": {"op": "move_file", "path": "pkg/old.py", "to": "pkg/new.py"}}',
+    "inline": '{"ast_refactor": {"op": "inline", "path": "pkg/cli.py", "symbol": "tmp_fn"}}',
+    "signature": '{"ast_refactor": {"op": "signature", "path": "pkg/cli.py", "symbol": "run", "params": {"add": [{"name": "dry_run", "default": "False"}]}}}',
+    "extract": '{"ast_refactor": {"op": "extract", "path": "pkg/cli.py", "lines": "42-58", "to": "_helper"}}',
+    "imports": '{"ast_refactor": {"op": "imports", "path": "pkg/cli.py"}}',
+    "use_function": '{"ast_refactor": {"op": "use_function", "path": "pkg/cli.py", "symbol": "helper"}}',
+    "local_to_field": '{"ast_refactor": {"op": "local_to_field", "path": "pkg/cli.py", "symbol": "Cls.method:var"}}',
+    "introduce_factory": '{"ast_refactor": {"op": "introduce_factory", "path": "pkg/cli.py", "symbol": "Cls", "to": "create"}}',
+    "modernize": '{"ast_refactor": {"op": "modernize", "path": "./internal/local"}}',
+}
+
+
+def _normalize_lines(req: dict[str, Any]) -> None:
+    lines = req.get("lines")
+    if isinstance(lines, int) and not isinstance(lines, bool):
+        req["lines"] = str(lines)
+    elif isinstance(lines, (list, tuple)) and len(lines) == 2:
+        req["lines"] = f"{lines[0]}-{lines[1]}"
+
+
+def _with_example(op: str, exc: BaseException) -> str:
+    msg = str(exc)
+    ex = _OP_EXAMPLES.get(op) or _OP_EXAMPLES["rename"]
+    if "example:" in msg:
+        return msg
+    return f"{msg}\nexample: {ex}"
+
 
 class RefactorError(Exception):
     """Raised when an AST refactoring request is invalid or fails."""
@@ -153,15 +183,24 @@ def run(req: dict[str, Any]) -> dict[str, Any]:
     """Dispatch one AST refactoring request to the appropriate language backend."""
     op = str(req.get("op") or "").strip()
     if not op:
-        raise RefactorError("ast_refactor requires 'op'")
+        raise RefactorError(_with_example("", RefactorError("ast_refactor requires 'op'")))
+    _normalize_lines(req)
     lang = detect_lang(req)
     valid = VALID_OPS[lang]
     if op not in valid:
         raise RefactorError(
-            f"unsupported op {op!r} for {lang}; valid ops: {', '.join(valid)}"
+            _with_example(
+                "",
+                RefactorError(
+                    f"unsupported op {op!r} for {lang}; valid ops: {', '.join(valid)}"
+                ),
+            )
         )
     backend = _load_backend(lang)
-    return backend.run(req)
+    try:
+        return backend.run(req)
+    except Exception as exc:  # noqa: BLE001
+        raise RefactorError(_with_example(op, exc)) from exc
 
 
 def main() -> int:

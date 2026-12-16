@@ -192,4 +192,13 @@ them prevents repeating the same mistakes:
    - Unlike bespoke untrained delimiters (Lesson 1), Aider `SEARCH/REPLACE` is
      heavily trained across frontier models and avoids unified diff's leading
      space indent shift and `@@` line-count arithmetic.
+9. **Use AST tools for deterministic refactors, not as a second text editor.**
+   - The core value of `ast_refactor` and `ast_restructure` is deterministic
+     AST refactoring: letting `rope`, `gopls`, or `typescript` update every
+     reference, import, and call site in scope (`rename`—including single-file
+     variable renames—`move`, `signature`, pattern rewrites) instead of relying
+     on a non-deterministic LLM to find every occurrence by hand.
+   - Edits such as `extract` do not need a separate AST path when `aider_edit`
+     handles them more directly. Promoting only deterministic AST ops in
+     `AGENTS.md` keeps one clear way to do each job.
 

@@ -15,8 +15,8 @@ description:
   - One explicit idempotency summary line on happy runs; full per-task log on any failure, skip, warning, debug, diff, check, or verify drift.
 '''
 
-TAIL_LINES = 15    # last N lines of stderr/stdout kept per error
-MAX_CHARS = 1500   # hard cap on output kept per error
+TAIL_LINES = 40    # last N lines of stderr/stdout kept per error
+MAX_CHARS = 4000   # hard cap on output kept per error
 LABEL_CHARS = 60   # cap on loop item labels
 DIFF_LINES = 200   # cap on diff lines kept per task
 MAX_TARGETS = 4    # max target paths/labels shown inline per task

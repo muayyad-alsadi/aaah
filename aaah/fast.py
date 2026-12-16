@@ -671,16 +671,16 @@ def run_text_replace_batch(
     mode: str = "apply",
     validate: str | bool | None = None,
     autofix: bool = False,
-    atomic: bool = False,
+    atomic: bool = True,
     show_diff: bool = False,
     default_path: str | None = None,
     replace_all: bool = False,
 ) -> dict[str, Any]:
-    """Run a batch of literal edits with per-file atomic commits by default.
+    """Run a batch of literal edits with all-or-nothing atomic preflight by default.
 
-    When atomic=False (default), each file is validated and committed as soon
-    as its edits succeed so a failure in a later file does not discard earlier
-    committed files. Pass atomic=True for all-or-nothing cross-file commits.
+    When atomic=True (default), all edits and syntax checks are validated in
+    memory before writing any file, collecting every error in one pass. Pass
+    atomic=False for per-file commits.
     """
     if mode not in ("check", "apply") or not isinstance(edits, list):
         raise FastEditError("text_replace: invalid batch mode or edits list")
@@ -702,6 +702,7 @@ def run_text_replace_batch(
     diffs: list[str] = []
     snapshots: list[tuple[Path, bytes | None]] = []
     staged: list[tuple[Path, str, bytes, bytes, str | bool | None]] = []
+    all_errors: list[str] = []
 
     for path in order:
         file_edits = by_file[path]
@@ -710,6 +711,7 @@ def run_text_replace_batch(
         buf = original
         file_val: str | bool | None = validate
         file_changed = 0
+        file_errors: list[str] = []
         try:
             for idx, rpath, old, new, label, edit_val, edit_all in file_edits:
                 if edit_val is not None:
@@ -719,7 +721,11 @@ def run_text_replace_batch(
                         rpath, buf, old, new, label, replace_all=edit_all
                     )
                 except FastEditError as exc:
-                    raise FastEditError(f"edit #{idx}: {exc}") from exc
+                    msg = f"edit #{idx}: {exc}"
+                    if atomic:
+                        file_errors.append(msg)
+                        continue
+                    raise FastEditError(msg) from exc
                 if did:
                     file_changed += 1
         except FastEditError as exc:
@@ -729,6 +735,9 @@ def run_text_replace_batch(
                     f"{exc}\n(already committed: {done_list}; retry only the failed edit)"
                 ) from exc
             raise
+        if file_errors:
+            all_errors.extend(file_errors)
+            continue
 
         if file_changed == 0:
             continue
@@ -752,18 +761,28 @@ def run_text_replace_batch(
             if d:
                 diffs.append(d)
 
-    if atomic and staged:
+    if atomic:
         validated: list[tuple[Path, str, bytes, bytes]] = []
         for path, raw_name, original, buf, file_val in staged:
-            final_buf = validate_and_write(
-                path,
-                buf,
-                validate=file_val,
-                autofix=autofix,
-                raw_path=raw_name,
-                apply=False,
-            )
+            try:
+                final_buf = validate_and_write(
+                    path,
+                    buf,
+                    validate=file_val,
+                    autofix=autofix,
+                    raw_path=raw_name,
+                    apply=False,
+                )
+            except FastEditError as exc:
+                all_errors.append(str(exc))
+                continue
             validated.append((path, raw_name, original, final_buf))
+        if all_errors:
+            raise FastEditError(
+                "\n\n".join(all_errors)
+                + "\n(atomic: 0 files written; fix the failed edits and re-run, "
+                "or patch the saved batch and run 'aaah --retry --from-failed')"
+            )
         for path, raw_name, original, final_buf in validated:
             if mode == "apply":
                 _atomic_replace(path, final_buf)
@@ -883,48 +902,77 @@ def parse_aider_blocks(blocks: str) -> list[dict[str, str]]:
     return items
 
 
+def _midline_substring_hint(buf: bytes, old_b: bytes) -> str | None:
+    """Return a hint when a 1-line SEARCH only matches mid-line."""
+    needle = old_b.rstrip(b"\r\n")
+    if not needle or b"\n" in needle:
+        return None
+    for lineno, line in enumerate(buf.splitlines(), start=1):
+        if needle in line and needle != line:
+            return (
+                f"matched as mid-line substring on L{lineno}; "
+                "include the full line or use text_replace"
+            )
+    return None
+
+
 def _apply_aider_file_blocks(
     original: bytes | None,
     file_items: list[tuple[int, str, bytes, bytes]],
-) -> tuple[bytes | None, int]:
+    *,
+    collect_all: bool = False,
+) -> tuple[bytes | None, int, list[str]]:
     buf = original
     file_changed = 0
+    errors: list[str] = []
     for idx, rpath, old_b, new_b in file_items:
         if not old_b:
             if buf is not None:
                 if buf == new_b:
                     continue
-                raise FastEditError(
+                msg = (
                     f"block #{idx}: {rpath}: file already exists; "
                     "provide SEARCH lines to edit it"
                 )
+                if collect_all:
+                    errors.append(msg)
+                    continue
+                raise FastEditError(msg)
             buf = new_b
             file_changed += 1
             continue
         if buf is None:
-            raise FastEditError(
+            msg = (
                 f"block #{idx}: {rpath}: file does not exist "
                 "(use empty SEARCH block or copy to create)"
             )
+            if collect_all:
+                errors.append(msg)
+                continue
+            raise FastEditError(msg)
         try:
             buf, did = _apply_one(
                 rpath, buf, old_b, new_b, f"block #{idx}", replace_all=False
             )
         except FastEditError as exc:
-            raise FastEditError(f"block #{idx}: {exc}") from exc
+            hint = _midline_substring_hint(buf, old_b)
+            msg = f"block #{idx}: {rpath}: {hint}\n{exc}" if hint else f"block #{idx}: {exc}"
+            if collect_all:
+                errors.append(msg)
+                continue
+            raise FastEditError(msg) from exc
         if did:
             file_changed += 1
-    return buf, file_changed
+    return buf, file_changed, errors
 
 
 def run_aider_edit_batch(
-
     blocks: str,
     *,
     mode: str = "apply",
     validate: str | bool | None = None,
     autofix: bool = False,
-    atomic: bool = False,
+    atomic: bool = True,
     show_diff: bool = False,
 ) -> dict[str, Any]:
     """Apply Aider SEARCH/REPLACE blocks with exact matching, validation, and undo."""
@@ -949,16 +997,23 @@ def run_aider_edit_batch(
     diffs: list[str] = []
     snapshots: list[tuple[Path, bytes | None]] = []
     staged: list[tuple[Path, str, bytes | None, bytes]] = []
+    all_errors: list[str] = []
 
     for path in order:
         file_items = by_file[path]
         raw_name = file_items[0][1]
         existed = path.exists()
         if existed and not path.is_file():
-            raise FastEditError(f"{raw_name}: path is not a regular file")
+            msg = f"{raw_name}: path is not a regular file"
+            if atomic:
+                all_errors.append(msg)
+                continue
+            raise FastEditError(msg)
         original: bytes | None = path.read_bytes() if existed else None
         try:
-            buf, file_changed = _apply_aider_file_blocks(original, file_items)
+            buf, file_changed, file_errors = _apply_aider_file_blocks(
+                original, file_items, collect_all=atomic
+            )
         except FastEditError as exc:
             if committed_files and not atomic:
                 done_list = ", ".join(committed_files)
@@ -966,6 +1021,9 @@ def run_aider_edit_batch(
                     f"{exc}\n(already committed: {done_list}; retry only the failed block)"
                 ) from exc
             raise
+        if file_errors:
+            all_errors.extend(file_errors)
+            continue
 
         if file_changed == 0 or buf is None:
             continue
@@ -991,18 +1049,28 @@ def run_aider_edit_batch(
             if d:
                 diffs.append(d)
 
-    if atomic and staged:
+    if atomic:
         validated: list[tuple[Path, str, bytes | None, bytes]] = []
         for path, raw_name, original, buf in staged:
-            final_buf = validate_and_write(
-                path,
-                buf,
-                validate=validate,
-                autofix=autofix,
-                raw_path=raw_name,
-                apply=False,
-            )
+            try:
+                final_buf = validate_and_write(
+                    path,
+                    buf,
+                    validate=validate,
+                    autofix=autofix,
+                    raw_path=raw_name,
+                    apply=False,
+                )
+            except FastEditError as exc:
+                all_errors.append(str(exc))
+                continue
             validated.append((path, raw_name, original, final_buf))
+        if all_errors:
+            raise FastEditError(
+                "\n\n".join(all_errors)
+                + "\n(atomic: 0 files written; fix the failed blocks and re-run, "
+                "or patch the saved batch and run 'aaah --retry --from-failed')"
+            )
         for path, raw_name, original, final_buf in validated:
             if mode == "apply":
                 path.parent.mkdir(parents=True, exist_ok=True)

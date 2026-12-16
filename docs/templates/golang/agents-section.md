@@ -18,10 +18,12 @@
   - Pipe JSONL (`{...}` per line) with named raw blocks (`<<< @name` …
     `>>> @name` bound via `"@key": "name"`) on stdin.
   - Runs `aider_edit`, `text_replace`, `copy`, `file`, `ast_refactor`, and `ast_restructure` directly in-process.
-  - Agents SHOULD prefer Go AST tasks over rewriting files: `ast_refactor`
-    (`op`: `rename`|`move`|`extract`|`imports`|`modernize`; `path`, `symbol`?,
-    `to`?, `lines`?), `ast_restructure` (`pattern`+`goal` or `script`;
-    `paths`?).
+  - Agents SHOULD NOT do deterministic AST edits using `aider_edit` or
+    `text_replace`, and SHOULD use AST tasks so every reference in scope
+    updates cleanly:
+    - Go AST: `ast_refactor` (`op`: `rename`|`move`|`imports`|`modernize`;
+      `path`, `symbol`?, `to`?), `ast_restructure` (`pattern`+`goal` or
+      `script`; `paths`?).
   - For literal edits: `aider_edit` (`@blocks`, `autofix`?) for multi-line
     Aider `SEARCH/REPLACE` blocks (file path above each block);
     `text_replace` (`edits: [{path, old_text, new_text, replace_all?}]`,
@@ -33,21 +35,27 @@
   - `ast_refactor` (`op: move`) auto-creates missing destination files/folders.
   - Stores retry and undo state outside the repo (`aaah --retry
     [--from-failed]`, `aaah undo`) so `git status` stays clean.
-- Most used tasks, one batch:
 
-  ```bash
-  aaah <<'JSONL'
-  <<< @b
-  cmd/app/main.go
-  <<<<<<< SEARCH
-  	return err
-  =======
-  	return fmt.Errorf("open: %w", err)
-  >>>>>>> REPLACE
-  >>> @b
-  {"copy": {"dest": "docs/note.md", "content": "# Note\n"}}
-  {"aider_edit": {"@blocks": "b"}}
-  {"text_replace": {"edits": [{"path": "README.md", "old_text": "v1", "new_text": "v2"}]}}
-  {"ast_refactor": {"op": "rename", "path": "internal/local/file.go", "symbol": "Tree.WriteAt", "to": "writeAt"}}
-  JSONL
-  ```
+One-batch example:
+
+```bash
+aaah <<'JSONL'
+<<< @b
+cmd/app/main.go
+<<<<<<< SEARCH
+	return err
+=======
+	return fmt.Errorf("open: %w", err)
+>>>>>>> REPLACE
+>>> @b
+<<< @content
+# Note
+>>> @content
+{"copy": {"dest": "docs/note.md", "@content": "content"}}
+{"aider_edit": {"@blocks": "b"}, "register": "ed"}
+{"command": "just lint", "when": "ed.changed", "changed_when": false}
+{"text_replace": {"edits": [{"path": "README.md", "old_text": "v1", "new_text": "v2"}]}}
+{"ast_refactor": {"op": "rename", "path": "internal/local/file.go", "symbol": "Tree.WriteAt", "to": "writeAt"}}
+{"ast_restructure": {"pattern": "interface{}", "goal": "any", "paths": ["internal/local"]}}
+JSONL
+```

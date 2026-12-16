@@ -217,8 +217,25 @@ class TestFastEngine(unittest.TestCase):
                 {"path": str(f1), "old_text": "one", "new_text": "ONE"},
                 {"path": str(f2), "old_text": "missing", "new_text": "TWO"},
             ]
-            with self.assertRaises(FastEditError):
-                run_text_replace_batch(bad_batch, atomic=True)
+            # Default atomic=True rolls back without writing f1 and reports footer.
+            with self.assertRaises(FastEditError) as ctx_atomic:
+                run_text_replace_batch(bad_batch)
+            self.assertIn("atomic: 0 files written", str(ctx_atomic.exception))
+            self.assertEqual(f1.read_text(encoding="utf-8"), "one\n")
+
+            # Collects all failing edits across files in one atomic pass.
+            f3 = d / "f3.txt"
+            f3.write_text("three\n", encoding="utf-8")
+            multi_bad_tr: list[dict[str, object]] = [
+                {"path": str(f1), "old_text": "one", "new_text": "ONE"},
+                {"path": str(f2), "old_text": "missing_2", "new_text": "TWO"},
+                {"path": str(f3), "old_text": "missing_3", "new_text": "THREE"},
+            ]
+            with self.assertRaises(FastEditError) as ctx_multi_tr:
+                run_text_replace_batch(multi_bad_tr)
+            self.assertIn("edit #2:", str(ctx_multi_tr.exception))
+            self.assertIn("edit #3:", str(ctx_multi_tr.exception))
+            self.assertIn("atomic: 0 files written", str(ctx_multi_tr.exception))
             self.assertEqual(f1.read_text(encoding="utf-8"), "one\n")
 
             with _chdir(d):
@@ -666,8 +683,26 @@ class TestAiderEdit(unittest.TestCase):
                 f"{f1}\n<<<<<<< SEARCH\na = 1\n=======\na = 2\n>>>>>>> REPLACE\n"
                 f"{f2}\n<<<<<<< SEARCH\nx = 1\n=======\ndef broken(:\n>>>>>>> REPLACE\n"
             )
+            # Default atomic=True rolls back on syntax failure without writing f1.
             with self.assertRaises(FastEditError):
-                run_aider_edit_batch(bad, mode="apply", atomic=True)
+                run_aider_edit_batch(bad, mode="apply")
+            self.assertEqual(f1.read_text(encoding="utf-8"), "a = 1\n")
+
+            # Collects all failing blocks across files and hints on mid-line match.
+            doc = root / "guide.md"
+            doc.write_text("intro line\nalpha beta gamma\n", encoding="utf-8")
+            multi_bad = (
+                f"{f1}\n<<<<<<< SEARCH\na = 1\n=======\na = 2\n>>>>>>> REPLACE\n"
+                f"{f2}\n<<<<<<< SEARCH\nmissing = 9\n=======\nmissing = 10\n>>>>>>> REPLACE\n"
+                f"{doc}\n<<<<<<< SEARCH\nbeta\n=======\nBETA\n>>>>>>> REPLACE\n"
+            )
+            with self.assertRaises(FastEditError) as ctx_multi:
+                run_aider_edit_batch(multi_bad, mode="apply")
+            err_msg = str(ctx_multi.exception)
+            self.assertIn("block #2:", err_msg)
+            self.assertIn("block #3:", err_msg)
+            self.assertIn("matched as mid-line substring on L2", err_msg)
+            self.assertIn("atomic: 0 files written", err_msg)
             self.assertEqual(f1.read_text(encoding="utf-8"), "a = 1\n")
 
 

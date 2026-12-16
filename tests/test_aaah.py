@@ -204,38 +204,37 @@ class TestAaahContract(unittest.TestCase):
             self.assertNotEqual(p1.returncode, 0)
             self.assertEqual((cwd / "a.txt").read_text(encoding="utf-8"), "ALPHA\n")
             self.assertIn("closest match near line", p1.stdout)
-            last_yml = Path(sdir) / "last.yml"
-            self.assertIn(f"saved {last_yml} (failed at t2)", p1.stderr)
-            self.assertTrue(last_yml.is_file())
+            last_jsonl = Path(sdir) / "last.jsonl"
+            self.assertIn(f"saved {last_jsonl} (failed at t2)", p1.stderr)
+            self.assertTrue(last_jsonl.is_file())
             self.assertFalse((cwd / ".aaah").exists())
 
+            # Patching last.jsonl with aaah itself preserves it for --retry.
             fix = (
-                "- text_replace:\n"
-                "    edits:\n"
-                f"      - path: {last_yml}\n"
-                "        old_text: 'one_typo'\n"
-                "        new_text: 'one'\n"
+                json.dumps(
+                    {
+                        "text_replace": {
+                            "edits": [
+                                {
+                                    "path": str(last_jsonl),
+                                    "old_text": "one_typo",
+                                    "new_text": "one",
+                                }
+                            ]
+                        }
+                    }
+                )
+                + "\n"
             )
             p_fix = _run([], cwd, stdin=fix, env_extra=state_env)
             self.assertEqual(p_fix.returncode, 0, p_fix.stdout + p_fix.stderr)
-            self.assertFalse(last_yml.exists())
+            self.assertTrue(last_jsonl.is_file())
 
-            p2 = _run(
-                ["--verify"],
-                cwd,
-                stdin=failing.replace("alpha", "ALPHA"),
-                env_extra=state_env,
-            )
-            self.assertNotEqual(p2.returncode, 0)
-            last_yml.write_text(
-                last_yml.read_text(encoding="utf-8").replace("one_typo", "one"),
-                encoding="utf-8",
-            )
             p_retry = _run(["--retry", "--from-failed"], cwd, env_extra=state_env)
             self.assertEqual(p_retry.returncode, 0, p_retry.stdout + p_retry.stderr)
             self.assertEqual(p_retry.stdout.strip(), "changed 1, ok 0, skipped 0, failed 0")
             self.assertEqual((cwd / "b.txt").read_text(encoding="utf-8"), "ONE\ntwo\n")
-            self.assertFalse(last_yml.exists())
+            self.assertFalse(last_jsonl.exists())
             self.assertFalse((cwd / ".aaah").exists())
 
     def test_jsonl_copy_auto_unsafe_mkdir_and_validators(self) -> None:
