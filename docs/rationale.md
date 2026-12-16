@@ -111,6 +111,23 @@ count (model round trips, measured as tool-call batches plus the final
 response) is therefore a primary metric in the evaluation, next to pass rate,
 tool calls, and wall time.
 
+## Why Real-World Chores and Multi-Minute Sessions
+
+A real TypeScript feature chore in the payload demo took almost two hours and
+223 tool calls, including 232 file operations (creates, fixes, and test-driven
+repairs) across 54 files. Old `aaah` handled those edits in 74 invocations (64
+shell calls) and 37-byte clean summaries, with 20 failed invocations showing
+where YAML parsing and per-file mismatch retries still cost turns. That is the
+kind of work the harness exists for—not a 30-second synthetic `add file X` task.
+
+In a multi-million-token, multi-minute session, a small per-call token or wall
+overhead is noise. What matters is keeping edit calls reliable and compact,
+batching related multi-file changes, and avoiding partial-write/retry loops.
+The real-world evaluation chores therefore use multi-file feature goals on
+working applications, deterministic behavior/schema checks, and at least one
+multi-minute transcript target per language; speed and token metrics are
+recorded but never allowed to justify synthetic micro-edit wins.
+
 ## Lessons from Production Agent Sessions
 
 Audits of real multi-file coding sessions (`fs-relay` `macos-server`: 30
