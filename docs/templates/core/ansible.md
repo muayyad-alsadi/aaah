@@ -6,10 +6,9 @@ below. Do not run `aaah --roles`.
 
 ## `aaah`-Specific Behavior
 
-- **JSONL, raw blocks, or bare YAML on stdin:** pipe one JSON object per line
-  (`aaah <<'JSONL'`), named raw blocks (`<<< @name` … `>>> @name` bound to any
-  key via `"@key": "name"`), or `- ...` YAML tasks (`aaah <<'YML'`).
-  Full playbooks also work.
+- **JSONL and raw blocks on stdin:** pipe one JSON object per line
+  (`aaah <<'JSONL'`) with named raw blocks (`<<< @name` … `>>> @name` bound to
+  any key via `"@key": "name"`). Full playbook files also work.
 - **One list per chore:** put every file change in one task list.
 - **Direct fast actions:** use {{DIRECT_TASKS}} directly (`include_role` also
   works). Prefer `text_replace` over `blockinfile` unless comment markers are
@@ -58,5 +57,5 @@ no `!unsafe`. That is why JSONL is the default for tasks that embed code.
 ### Literal braces with Ansible variables
 
 In JSONL, `{{ }}` inside a JSON string stays literal; no `!unsafe` is needed.
-In YAML, wrap literal `{{ }}` in `!unsafe` or `{% raw %}...{% endraw %}` when
-`-e` or task `vars` are in scope.
+Wrap literal `{{ }}` in `{% raw %}...{% endraw %}` only when `-e` or task
+`vars` are in scope.

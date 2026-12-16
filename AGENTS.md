@@ -116,8 +116,8 @@ just publish      # build, check, and upload to PyPI (requires consent)
 ## Design Objective
 
 `aaah` replaces ad-hoc inline `python3 <<'PY'` editing scripts inside bash
-with **planned, idempotent, pre-validated Ansible YAML task lists**—using the
-Ansible syntax frontier models already know.
+with **planned, idempotent, pre-validated Ansible JSONL task lists**—using the
+Ansible task schema frontier models already know.
 
 - **Follow the Bitter Lesson:** Do not teach models how to code, do not teach
   standard Ansible modules, and do not encourage nesting shell commands inside
@@ -126,7 +126,7 @@ Ansible syntax frontier models already know.
 - **One engine, idempotent by default:** Run real `ansible-core` (warmed by
   `aaah_workarounds.py`) with automatic `--check` verification (`--no-verify` to opt
   out), auto-validation on `copy` and `text_replace`, and auto-unsafe literal
-  edits. Never add custom untrained patch syntaxes or divergent YAML engines.
+  edits. Never add custom untrained patch syntaxes or divergent task engines.
 - **Minimal tokens, cheap recovery:** Emit one BPE-friendly summary line
   (`changed N, ok N, skipped 0, failed 0`) on happy runs, expand full logs on
   any issue, commit `text_replace` per file, print closest-window diffs, and

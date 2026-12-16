@@ -95,7 +95,7 @@ aaah undo
 
 # List bundled and project-local roles, or run a standard playbook file
 aaah --roles
-aaah site.yml
+aaah site-playbook.yml
 ```
 
 ## Using `aaah` with Coding Agents
