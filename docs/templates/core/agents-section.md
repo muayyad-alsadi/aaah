@@ -17,7 +17,8 @@
 - **How `aaah` differs from `ansible-playbook`:**
   - Pipe JSONL (`{...}` per line) with named raw blocks (`<<< @name` …
     `>>> @name` bound via `"@key": "name"`) on stdin.
-  - Runs {{DIRECT_TASKS}} directly in-process.
+  - Ansible task-level keywords such as `register`, `when`, and `changed_when` are supported beside the action key.
+  - Runs {{DIRECT_TASKS}} directly in-process. Action params are shown below and in the examples.
   - Agents SHOULD NOT do deterministic AST edits using `aider_edit` or
     `text_replace`, and SHOULD use AST tasks so every reference in scope
     updates cleanly:
@@ -43,7 +44,7 @@ aaah <<'JSONL'
 # Note
 >>> @content
 {"copy": {"dest": "docs/note.md", "@content": "content"}}
-{"aider_edit": {"@blocks": "b"}, "register": "ed"}
+{"aider_edit": {"@blocks": "b", "autofix": true}, "register": "ed"}
 {"command": "just lint", "when": "ed.changed", "changed_when": false}
 {"text_replace": {"edits": [{"path": "README.md", "old_text": "v1", "new_text": "v2"}]}}
 {{AST_EXAMPLES}}

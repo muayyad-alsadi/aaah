@@ -534,6 +534,42 @@ class TestIndentRepair(unittest.TestCase):
         self.assertIn("cannot set both content and @content", str(cm_both.exception))
 
 
+    def test_parse_jsonl_pretty_multiline(self) -> None:
+        from aaah.cli import _parse_jsonl
+
+        src = (
+            "{\n"
+            '  "copy": {\n'
+            '    "dest": "docs/note.md",\n'
+            '    "content": "# Note\\n"\n'
+            "  },\n"
+            '  "register": "copied"\n'
+            "}\n"
+            '{"file": {"path": "old.txt", "state": "absent"}}\n'
+        )
+        tasks = _parse_jsonl(src)
+        self.assertEqual(tasks[0]["copy"]["dest"], "docs/note.md")
+        self.assertEqual(tasks[0]["copy"]["content"], "# Note\n")
+        self.assertEqual(tasks[0]["register"], "copied")
+        self.assertEqual(tasks[1]["file"]["state"], "absent")
+
+        tasks = _parse_jsonl("<<< @b\nhi\n>>> @b\n{\n  \"copy\": {\"dest\": \"a.txt\", \"@content\": \"b\"}\n}\n")
+        self.assertEqual(tasks[0]["copy"]["content"], "hi\n")
+
+        with self.assertRaises(SystemExit) as cm:
+            _parse_jsonl('{"copy": {"dest": "a", "content": "x"}} {"copy": {"dest": "b", "content": "y"}}\n')
+        self.assertIn("invalid JSONL on line 1", str(cm.exception))
+
+        with self.assertRaises(SystemExit) as cm:
+            _parse_jsonl('{\n  "copy": {"dest": "a.txt"\n')
+        self.assertIn("invalid JSONL on line 1", str(cm.exception))
+        self.assertIn("near:", str(cm.exception))
+
+        with self.assertRaises(SystemExit) as cm:
+            _parse_jsonl('{\n  "copy": {"dest": "a.txt"\n<<< @b\nhi\n>>> @b\n')
+        self.assertIn("raw block on line 3", str(cm.exception))
+
+
 class TestAiderEdit(unittest.TestCase):
     def test_multi_file_consecutive_blocks_idempotent_and_undo(self) -> None:
         from aaah.fast import apply_undo, run_aider_edit_batch

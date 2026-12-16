@@ -393,6 +393,21 @@ class TestAaahContract(unittest.TestCase):
             self.assertNotEqual(p_retry.returncode, 0)
             self.assertIn("invalid JSONL on line 2", p_retry.stderr)
 
+    def test_pretty_printed_jsonl_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            batch = (
+                "{\n"
+                '  "copy": {\n'
+                '    "dest": "note.md",\n'
+                '    "content": "# Note\\n"\n'
+                "  }\n"
+                "}\n"
+            )
+            p = _run([], cwd, stdin=batch)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertEqual((cwd / "note.md").read_text(encoding="utf-8"), "# Note\n")
+
     def test_text_replace_replace_all_cli(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cwd = Path(tmp)

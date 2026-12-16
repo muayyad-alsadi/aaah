@@ -43,7 +43,7 @@ import re
 import signal
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from aaah import get_version
 
@@ -902,6 +902,65 @@ def _resolve_at_keys(node: Any, blocks: dict[str, str]) -> None:
             _resolve_at_keys(node[key], blocks)
 
 
+def _jsonl_parse_error(lineno: int, stripped: str, exc: json.JSONDecodeError) -> NoReturn:
+    lo = max(0, exc.pos - 40)
+    hi = min(len(stripped), exc.pos + 40)
+    prefix = "..." if lo > 0 else ""
+    suffix = "..." if hi < len(stripped) else ""
+    sys.exit(
+        f"aaah: invalid JSONL on line {lineno}: {exc}\n"
+        f"  near: {prefix}{stripped[lo:hi]}{suffix}"
+    )
+
+
+_PRETTY_JSON_MAX_LINES = 200
+_PRETTY_JSON_MAX_CHARS = 256 * 1024
+
+
+def _parse_jsonl_multiline(
+    lines: list[str],
+    index: int,
+    first_raw: str,
+    start_line: int,
+    first_exc: json.JSONDecodeError,
+) -> tuple[dict[str, Any], int]:
+    buf = [first_raw]
+    total = len(first_raw)
+    while index < len(lines):
+        raw = lines[index]
+        stripped = raw.strip()
+        if stripped.startswith("<<< @"):
+            sys.exit(
+                f"aaah: invalid JSONL on line {start_line}: unterminated multi-line JSON object before raw block on line {index + 1}\n"
+                f"  near: {first_raw.strip()[:80]}"
+            )
+        index += 1
+        buf.append(raw)
+        total += len(raw)
+        if len(buf) > _PRETTY_JSON_MAX_LINES or total > _PRETTY_JSON_MAX_CHARS:
+            sys.exit(
+                f"aaah: invalid JSONL on line {start_line}: multi-line JSON object exceeds {_PRETTY_JSON_MAX_LINES} lines or {_PRETTY_JSON_MAX_CHARS} bytes\n"
+                f"  near: {first_raw.strip()[:80]}"
+            )
+        text = "".join(buf)
+        try:
+            obj = json.loads(text)
+        except json.JSONDecodeError as exc:
+            if exc.msg == "Extra data":
+                sys.exit(
+                    f"aaah: invalid JSONL on line {start_line}: {exc}\n"
+                    f"  near: {text.strip()[:120]}"
+                )
+            continue
+        if not isinstance(obj, dict):
+            sys.exit(f"aaah: invalid JSONL on line {start_line}: expected JSON object")
+        return obj, index
+    sys.exit(
+        f"aaah: invalid JSONL on line {start_line}: unterminated multi-line JSON object ({first_exc.msg})\n"
+        f"  near: {first_raw.strip()[:80]}"
+    )
+
+
 def _parse_jsonl(source: str) -> list[dict[str, Any]]:
     """Parse newline-delimited JSON objects and optional <<< @name raw blocks."""
     items: list[dict[str, Any]] = []
@@ -909,7 +968,12 @@ def _parse_jsonl(source: str) -> list[dict[str, Any]]:
     block_name: str | None = None
     block_start = 0
     block_buf: list[str] = []
-    for lineno, raw in enumerate(source.splitlines(keepends=True), start=1):
+    lines = source.splitlines(keepends=True)
+    index = 0
+    while index < len(lines):
+        lineno = index + 1
+        raw = lines[index]
+        index += 1
         stripped = raw.strip()
         if block_name is not None:
             if stripped == f">>> @{block_name}":
@@ -934,14 +998,10 @@ def _parse_jsonl(source: str) -> list[dict[str, Any]]:
         try:
             obj = json.loads(stripped)
         except json.JSONDecodeError as exc:
-            lo = max(0, exc.pos - 40)
-            hi = min(len(stripped), exc.pos + 40)
-            prefix = "..." if lo > 0 else ""
-            suffix = "..." if hi < len(stripped) else ""
-            sys.exit(
-                f"aaah: invalid JSONL on line {lineno}: {exc}\n"
-                f"  near: {prefix}{stripped[lo:hi]}{suffix}"
-            )
+            if stripped.startswith("{") and exc.msg != "Extra data":
+                obj, index = _parse_jsonl_multiline(lines, index, raw, lineno, exc)
+            else:
+                _jsonl_parse_error(lineno, stripped, exc)
         if not isinstance(obj, dict):
             sys.exit(f"aaah: invalid JSONL on line {lineno}: expected JSON object")
         items.append(obj)
