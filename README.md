@@ -205,6 +205,8 @@ See [docs/traps.md](docs/traps.md) for the full breakdown.
 
 ## Real-world evaluation
 
+### adding `urlopen` to `Py2Apk`
+
 Auding the session that produce this [PR](https://github.com/muayyad-alsadi/py2apk/pull/7)
 which was about [this goal](https://github.com/muayyad-alsadi/py2apk/blob/ef39679f99494a0c23ddfb46b5ae5c6c7f26f897/goals/urlopen/goal.md)
 
@@ -238,6 +240,32 @@ Was it a net positive or a net negative compared to typical harness tooling like
 | Pre-write validation | Automatic `.py` / `.json` parse check | None until lint or test runs | **Positive** |
 | Authoring overhead | Slightly heavier JSONL heredoc; whole-line rule not explicit in `AGENTS.md` | Simpler single-call JSON | **Minor negative** |
 | AST refactor value | Unused (no renames/moves in scope) | N/A | **Neutral** |
+
+### Adding `async/await` to `Py2Apk`
+
+Adding [async/await to Py2Apk](https://github.com/muayyad-alsadi/py2apk/pull/8) was:
+
+- ~6k lines edits accross 89 .
+- +500 tool calls
+
+| Metric | `aaah` observed | Builtin edit estimate | Difference |
+| --- | ---: | ---: | ---: |
+| Edit-related calls | 78 shell calls | 361 minimum; 415 realistic | +283 minimum (+363%); +337 realistic (+432%) |
+| Authoring tasks / replacement operations | 121 tasks | 361 edits | +240 minimum (+198%) |
+| Share of total tool calls used for editing | 78 / 515 = **15.1%** | 361 / 798 = **45.2%** to 415 / 852 = **48.7%** | **+30.1 to +33.6 percentage points** |
+| Estimated total tool calls | 515 | 798–852 | **+55.0% to +65.4%** |
+| Estimated tool round trips | 303 | About 330–425 likely | **+9% to +40%**, depending on parallel edit batching |
+| Edit batch failures | 4 / 78 batches = **5.1%** | No multi-file transaction; failures happen per call | `aaah` rolled back atomically in 3 observed cases |
+| Correction signals during goals | 4 batch failures + 12 nonzero `just` runs + 3 failed test runs = **19** | Similar check/test failures remain; plus per-call edit retries | **Same semantic failure rate; more partial-state cleanup risk** |
+
+| Aspect | Observation | Impact |
+| --- | --- | --- |
+| Edit discipline | All edits went through `aaah`; no ad-hoc shell writes or direct edit-tool changes. | Positive: consistent, reviewable workflow. |
+| Atomic batches | Multi-file edits committed together; failed batches rolled back without partial writes. | Positive: prevented inconsistent trees. |
+| Validation | `py_compile`, `just check`, and `just lint` ran after edits; failures were corrected before commits. | Positive: caught typing, syntax, and lint issues early. |
+| Large refactors | Moving large generator/async-await blocks required long raw payloads and repeated pastes. | Negative: slow and error-prone to author. |
+| Errors | A few batches failed from malformed block separators, mismatched search text, or idempotency checks; all were retried safely. | Mixed: atomic rollback avoided corruption, but added rework. |
+| Readability | Heredocs are harder to review and compose than ordinary edit calls. | Negative: higher interaction cost. |
 
 
 ## Synthetic Evaluation Results
