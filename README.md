@@ -245,8 +245,8 @@ Was it a net positive or a net negative compared to typical harness tooling like
 
 Adding [async/await to Py2Apk](https://github.com/muayyad-alsadi/py2apk/pull/8) was:
 
-- ~6k lines edits accross 89 .
-- +500 tool calls
+- ~6k lines edits accross 89 files.
+- +500 tool calls of which only 78 was `aaah` calls.
 
 | Metric | `aaah` observed | Builtin edit estimate | Difference |
 | --- | ---: | ---: | ---: |
