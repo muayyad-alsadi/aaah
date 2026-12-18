@@ -1,5 +1,8 @@
 # Go Evaluation Specification (`aaah`)
 
+When this eval is invoked by a human, follow the steps below. Agents MUST NOT
+start it on their own, or because a goal or a plan mentions it.
+
 ## Goal
 
 Evaluate `aaah` on a real-world Go full-stack feature workload, not synthetic line-by-line edits:

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from types import ModuleType
+from unittest import mock
 
 ROLES_DIR = Path(__file__).resolve().parents[2]
 
@@ -97,6 +99,20 @@ class GoRefactorTests(unittest.TestCase):
             )["changed"]
         )
         self.assertIn("Addr string", (self.root / "main.go").read_text())
+
+    def test_undo_restores_all_files_of_a_rename(self) -> None:
+        from aaah.fast import apply_undo, run_role_helper
+
+        other = self.root / "other.go"
+        other.write_text("package demo\n\nfunc more() int {\n\treturn oldAdd(3, 4)\n}\n")
+        before = {p.name: p.read_text() for p in self.root.glob("*.go")}
+        req = {"root": str(self.root), "op": "rename", "path": "main.go", "symbol": "oldAdd", "to": "add"}
+        with mock.patch.dict(os.environ, {"AAAH_STATE_DIR": str(self.root / ".state")}):
+            res = run_role_helper("ast_refactor/files/ast_refactor.py", req)
+            self.assertEqual(res, {"changed": True})
+            self.assertIn("return add(3, 4)", other.read_text())
+            apply_undo()
+        self.assertEqual({p.name: p.read_text() for p in self.root.glob("*.go")}, before)
 
     def test_extract_function_with_byte_range(self) -> None:
         req = {

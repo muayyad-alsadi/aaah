@@ -4,6 +4,154 @@
 runner without escaping) from **editing semantics** (applying code changes
 safely, idempotently, and with zero guessing).
 
+## Traps that Lead to the Current `aider_edit` Design
+
+These traps come from the design and test work of 2026-12-18. The rules are in
+[goals/aider_edit_v2/facts.md](../goals/aider_edit_v2/facts.md). **Where** says
+if the answer is in the `engine`, or if the `trial` by a human must still check it.
+
+### What the agent reads
+
+| Trap | What goes wrong | Design answer | Where |
+| --- | --- | --- | --- |
+| **Syntax that the prompt must teach** | Verbs and parameters (`SPAN`, `partial=`, `as=`) cost tokens in each session. An agent does not use what the snippet does not show. | Use marks that agents already write or read: `...`, `path:20-45`. One bullet, one example. | engine |
+| **"Models are trained on this"** | We said this about `...` in Aider blocks. It is only a hidden fallback in the parser, not in its docs or prompt. | A human runs a model test ([trial.md](../goals/aider_edit_v2/trial.md)). | trial |
+| **An error that only complains** | "There 2 times; it must be there once" gives no line. The agent guesses and tries again. | Each error gives the text to write. Rare rules are in errors, not in the prompt. | engine |
+| **An error for a valid edit** | If each unknown mark is an error, an agent cannot write a Python stub. | Error only when text would be lost. Otherwise write it, and print a note. | engine |
+
+### Which text is selected
+
+| Trap | What goes wrong | Design answer | Where |
+| --- | --- | --- | --- |
+| **Typing long text again** | Cut lines, forgotten lines, and two copies of each moved line. | Skip and capture with `...`, also for the rest of a long line. | engine |
+| **Line numbers alone** | The file moved by one line, and the edit changes the wrong lines silently. | The text must match. Numbers only choose between matches. | engine |
+| **Common last lines** (`return x`, `}`) | If each later one counts as a match, only 77% of long Python functions and 9% of Go functions have one match. | The chunk ends at the first match. Later ones do not count. | engine |
+| **An engine that understands code** | We used indentation to find the end of a function. A comment at column 0 then hid lines, a decorator gave an error, and the rule was different for Go, C, and Markdown. | Compare text only. No functions, no indentation, no language. | engine |
+| **Old last line** | It is not where the agent thinks, but further down. The edit takes all lines up to it. | Print the skipped lines and their number. `aaah undo` restores them. | engine |
+| **Text that the agent did not read** | The skipped part is not what the agent expects. | Print each skipped range and what happened to it. `aaah undo` restores it. | engine |
+| **A search that stops early** | It stops after N matches, does not see the next place, and silently changes the first one. | Find all places. A speed limit is a test, not a cut-off. | engine |
+| **An end line that is there two times** | The agent can mean the second one. | The first one is the end. See below. | engine |
+
+#### Where a chunk ends
+
+The agent writes `def a():`, then `...`, then `return self.new()`:
+
+```python
+def a():                     # L1
+    val = read()
+    if not val:
+        return self.new()    # L4: the chunk ends here
+    try:
+        return load(val)
+    except BadSignature:
+        return self.new()    # L8
+```
+
+The chunk is L1-4. A skip ends at the **first match** of the lines after it. It is a
+patch, so it sees lines of text. It does not see a function, its end, or indentation.
+
+The other rules are traps:
+
+| Rule | What goes wrong |
+| --- | --- |
+| **Take the last match** | It goes to the end of the file. |
+| **Stop at the end of the function** | The engine must understand code. It did this by indentation, and it was wrong. |
+| **An error for a second match** | `}` and `return x` are in each file many times: 91% of 1,621 Go functions gave an error. |
+
+For the end at L8, the agent has two ways:
+
+- Give the range: `s.py:1-8`. The example in `AGENTS.md` shows this.
+- Add a line of text: `    except BadSignature:` before the last line.
+
+**The price:** an agent that means L8 and writes only the last line gets L4. This was so
+for 3% of 2,901 long Python functions with one last line, 0.4% with two, and 0% of the Go
+functions. The result can be valid Python, so no check finds it. The answer is a note, not
+an engine that reads code. If the same last line is there again before the next chunk, the
+note gives the path: `... = L2-3, 2 lines, deleted. Later end? 'aaah undo', use s.py:1-8`.
+
+#### Listed from head to tail, applied from tail to head
+
+A patch is a set of disjoint chunks: no two of them share a line. The agent
+lists them from head to tail, as it reads the file. The engine applies the last one
+first. This is a core decision, not one of two correct ways: see lesson 10 in
+[`rationale.md`](rationale.md). `test_v2_lesson_10_is_sealed` fails if the engine drifts
+from it.
+
+**The trap:** if the first chunk is applied first, it moves the lines below it. In the
+example below, a first chunk that adds 3 lines moves `b()` from L5 to L8. Then the line
+numbers of the next chunk are wrong, and it can write over other lines. A chunk that is
+applied from the tail moves only lines that are finished.
+
+**The second trap is too many errors.** An unnecessary error might cost one more turn,
+and it teaches agents to give up on `aaah`. These two functions have the same body:
+
+```python
+def a():
+    res = do_it()
+    return to_json(res)
+
+def b():
+    res = do_it()
+    return to_json(res)
+```
+
+A patch changes both. `return to_json(res)` is in the file two times, but "2 matches" is
+a false claim. Matches count only in the **valid range** of a chunk: after the chunks
+above it, and before the chunks below it.
+
+| Chunk for `a()` | Chunk for `b()` | Result |
+| --- | --- | --- |
+| Full function | Full function | Clear |
+| First line, `...`, last line | First line, `...`, last line | Clear |
+| Only the two body lines | Full function | Clear: the first chunk ends before `b()` |
+| Only the two body lines | Only the two body lines | Clear: two chunks, two places, one order |
+| Only the two body lines | No chunk | Error: only the agent knows which body it means |
+
+The rule has no special cases. If there is one way to put the chunks in the file from head
+to tail with no overlap, the patch works. If there is more than one way, it is an error,
+and no file changes.
+
+**The price:** the order of the list has a meaning. If an agent lists two equal chunks in
+the wrong order, each one changes the place of the other. Thus `aaah` says which one it
+changed and what to do if it is wrong: `chunk #1 changed s.py:2-3. collision with
+s.py:6-7. Option: 'aaah undo', edit and go again`. The same is so for a chunk for all of
+`a()` and one more chunk for a line in it: the first one ends before the second one starts.
+
+### What a mark means
+
+| Trap | What goes wrong | Design answer | Where |
+| --- | --- | --- | --- |
+| **The mark is real text** | `...` is valid Python and normal prose. | It is plain text if the file has the same line at the matching place. In `REPLACE`, a mark that nothing captured is plain text. | engine |
+| **Unrelated text changes the meaning** | A real `...` at another place in the file changes how a chunk is read. | Only the matching place decides. Other text can only cause an error. | engine |
+| **The mark looks like code** | `@body` looks like a decorator (`@cache`). | `...body` | engine |
+| **Marks matched by order** | An agent swaps two functions, and each one gets the body of the other. It is valid Python. | Two or more pasted captures need names. | engine |
+| **Lazy forms** (`# ... existing code ...`) | No match, or a real comment in place of code. | An error in `SEARCH`, a note in `REPLACE`. | engine |
+
+### Moves
+
+| Trap | What goes wrong | Design answer | Where |
+| --- | --- | --- | --- |
+| **A delete that finds nothing** | It looks like "already deleted". With a typo, the code is then in both files, and the run passes. | Error, if there is no record of this exact edit. | engine |
+| **Cut, but not pasted** | A forgotten paste or a typo in the name deletes the text. | A name that is never pasted is an error. `...deleted` confirms a delete. | engine |
+| **Lines around the capture** | A capture has only the skipped lines. The first or last line is lost. | Error that shows the line. | engine |
+| **A move that also changes the code** | A rule "keep the same first line" chunks a new name or a new indentation. | A new line in its place is enough. The first captured line goes to the column of the mark, and the other lines move with it. | engine |
+
+### Order and second run
+
+| Trap | What goes wrong | Design answer | Where |
+| --- | --- | --- | --- |
+| **Chunks that see earlier chunks** | Line numbers move, and a paste before its cut makes the text not unique. | Match each chunk with the file before the task. Apply from the last line to the first. | engine |
+| **Chunks that share lines** | They can disagree about a line. | Overlap is an error. Near edits are one chunk. | engine |
+| **Equal text at two places, clear only by its neighbors** | The edit is sent again after the file changed, and now it changes the other place. | The record says that the neighbors made it clear. Then equal text is not proof that the edit is open. | engine |
+| **"The new text is already there"** | It is not proof. A typo in `SEARCH` passes when the same text is at another place. | Save the exact edit in the undo entry. | engine |
+| **An edit that still matches after it is done** | "Add a line, keep the rest" adds the line again in the `--check` pass. | Check if `REPLACE` is already at this place. | engine |
+| **One of two equal texts** | The first run deletes one, and the second run deletes the other. | Compare the hash of the file with the last edit. | engine |
+| **A record that is too old** | The same batch is sent again after the text was changed back, and it is skipped silently. | Only the newest run that changed the file is proof. | engine |
+| **A move inside one file** | Each chunk reports a change, but the final file is the same. The `--check` pass fails. | Compare the final bytes. | engine |
+| **The file is written before the record** | After a stop or a partial write, the file is changed, but there is no proof and no undo. | Write the record first, with the hash before and after. In a move, write the file that loses text last. | engine |
+| **One record per task** | A batch with 25 tasks removes its own first records, and `aaah undo` restores only the last task. | One record per run. | engine |
+| **The newest record knows only the last change** | Task 2 fails, and the batch is sent again. The new record has only task 2, so task 1 looks new. | The new record also keeps the chunks that were already done. | engine |
+
 ## 1. Why Not `ansible-playbook /dev/stdin`?
 
 | Trap in `ansible-playbook /dev/stdin` | Failure mode | How `aaah` fixes it |
@@ -59,8 +207,8 @@ harmless whitespace differences while staying strict on ambiguity:
   indent-level drift when stripped lines match uniquely.
 - **`SEARCH` text with a typo or stale lines:** When the old text is missing,
   the edit fails loudly, even if the new text is already somewhere in the file.
-  It passes as already done only when the undo history has a record of the same
-  edit, or in the `--check` pass.
+  It passes as already done only when the newest run that changed this file has a
+  record of the same edit.
 - **Moves inside one file:** The result is `changed 0` when the final bytes
   equal the original bytes, so a finished move passes the `--check` pass.
 - **Balanced conflict markers:** `aider_edit` rejects unbalanced `<<<<<<<`,
@@ -205,3 +353,44 @@ schema when `aider_edit` has 100% certain syntax.
    common shapes (`"10-20"` and `[10, 20]` for `lines`; list or comma-string
    for `params`), and on schema error print a 1-line valid JSON example for
    that op.
+
+## 7. `aaah undo` and Tools That Write the Files Themselves
+
+`rope`, `gopls`, `rf` and the TypeScript service write the files, so there was no
+record of them.
+
+**Trap:** `text_replace` changes `a.py`, then `ast_refactor` renames `foo` to
+`bar` in `a.py` and `b.py`. `aaah undo` restored only `a.py`, from before the
+first batch. `b.py` still had `bar`, so the code was broken. An agent then used
+more than half of its calls to repair it.
+
+**What we do:** read the source files before an AST task, compare them after it
+(also after an error), and record each file that is different.
+
+**Known gap:** `aaah undo` does not restore `file` (also `state: absent`) or shell
+commands. It goes back to the last batch that it recorded, not to the last batch
+that ran.
+
+## 8. `rope` Moves That Broke Imports
+
+`rope` 1.16 has no option for these, and its master branch has no fix
+(`docs=True` is only for rename and inline). `rope` 0.19 was correct for `__all__`:
+PR #374 (0.20) broke it, see
+[rope#1033](https://github.com/python-rope/rope/issues/1033). Open PRs #960 and #877
+fix a part of the rest: with them and our change, 72 of 187 moves still break the old
+file, with `_Move` 5 do. `_Move` in
+`rope_refactor.py` corrects the result of `rope` with the functions of `rope`.
+
+| Trap | What we do |
+| --- | --- |
+| The old file has `__all__`: `rope` imports it into the new file, and then keeps each name in it. The two files import each other. | Keep only `get_used_imports`. |
+| `__all__` still has the moved name, so `from old import *` fails. A rename has the same fault. | Remove or rename it in `__all__`. |
+| `from old import x as y`: `rope` does not see the uses of `y`. | Import `x as y` from the new file. |
+| The two files really need each other: `from old import x` cannot load. | `import old` and `old.x`. If the new file needs `x` to load, stop: `Move x to new.py first`. |
+| `from .old import x` stays in other files. `rope` sees only the full name. | Remove it. Keep a re-export (`__init__.py` or `__all__`). |
+| `from __future__` lands below another import. | Put it first. |
+| A private name that only the moved code uses stays, so the new file imports `_x` from the old one. | Move it too. It stays if other code needs it (also a test), or if its value has `__name__` or `__file__`. |
+| The new file has another object with a name that the moved code uses: the code runs, but with the wrong object. | Stop: `Rename one of them first`. |
+| `def g(f=f)`: `rope` sees only the parameter and loses `f`. | Stop: `Rename the parameter f first`. |
+
+**Known gap:** `from m import *` can still lose a name.

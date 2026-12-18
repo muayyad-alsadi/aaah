@@ -10,6 +10,7 @@ import io
 import json
 import os
 import select
+import shutil
 import signal
 import socket
 import struct
@@ -243,9 +244,20 @@ def _preload() -> Any:
         "ansible.plugins.strategy.linear",
         "aaah.aaah_workarounds",
         "aaah.fast",
+        "aaah.aider",
     ):
         importlib.import_module(mod_name)
     return cli_mod
+
+
+def _new_ansible_tmp() -> None:
+    """Give this request its own Ansible temp folder: each child deletes its folder at exit."""
+    from ansible import constants
+
+    parent = Path(constants.DEFAULT_LOCAL_TMP).parent
+    parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    constants.DEFAULT_LOCAL_TMP = tempfile.mkdtemp(prefix="ansible-local-", dir=parent)
+    atexit.register(shutil.rmtree, constants.DEFAULT_LOCAL_TMP, ignore_errors=True)
 
 
 def _handle_request(conn: socket.socket, req: dict[str, Any], cli_mod: Any) -> None:
@@ -255,6 +267,7 @@ def _handle_request(conn: socket.socket, req: dict[str, Any], cli_mod: Any) -> N
     if isinstance(raw_env, dict):
         os.environ.update({str(k): str(v) for k, v in raw_env.items()})
     os.chdir(str(req.get("cwd") or Path.cwd()))
+    _new_ansible_tmp()
 
     stdin_b64 = req.get("stdin_b64")
     stdin_bytes: bytes | None = (

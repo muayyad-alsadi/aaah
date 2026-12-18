@@ -218,4 +218,60 @@ them prevents repeating the same mistakes:
    - Edits such as `extract` do not need a separate AST path when `aider_edit`
      handles them more directly. Promoting only deterministic AST ops in
      `AGENTS.md` keeps one clear way to do each job.
+10. **A patch is a set of disjoint chunks, listed from head to tail and applied
+    from tail to head.**
+    - This is a core decision, not an implementation detail. It is sealed: a test
+      checks it on thousands of files. We made it after we fell into the traps
+      below. Applying the head first is not a second correct way.
+    - **It processes text, not code.** `aider_edit` is a unified patch, optimized
+      for agents. It knows where a chunk begins, where it ends, and which lines
+      match. It does not know functions, indentation, or any language. Do not add
+      this, also not as a small heuristic.
+    - **The head first moves the tail.** A first chunk that adds 3 lines moves
+      all lines below it. The line numbers that the agent read are then wrong
+      for each chunk that follows.
+    - **The head first does not know where its range ends.** A later chunk owns
+      its lines, so an earlier chunk must end before it. The later chunk must
+      have its place first.
+    - **The rule:** count matches in the valid range of a chunk, not in the file.
+      The range starts after the chunks above it and ends before the chunks below
+      it. If there is only one way to put the chunks in the file, the patch must
+      not fail. If there is more than one way, it must fail and change nothing,
+      because only the agent knows the answer.
+    - **Where a chunk ends:** a skip (`...`) ends at the first match of the next
+      lines. This is the rule, not a guess. For a later end, the agent adds one
+      more line before it, or gives `path:START-END`.
+    - **When goals conflict:** the points above are written in stone. What `aaah`
+      prints is negotiable. For example, a chunk can end too early and still be
+      valid Python. The answer is a note that gives the later end. It is never an
+      engine that reads Python.
+    - This is so for every chunk: full text, or only its first and last line. For
+      example, a patch for both of these functions:
+
+      ```python
+      def a():
+          res = do_it()
+          return to_json(res)
+
+      def b():
+          res = do_it()
+          return to_json(res)
+      ```
+
+      `return to_json(res)` is in the file two times, but "2 matches" is a false
+      claim. In the range of `b()` there is one. In the range that remains for
+      `a()` there is also one. This patch must not fail.
+    - An unnecessary error is also a failure. It might cost one more turn, and it
+      teaches agents to give up and go back to `sed` (or anything other than
+      `aaah`).
+11. **`text_replace` follows the same rule: all edits see the file before the
+    task, and they are applied from tail to head.**
+    - The line numbers in an error are the ones that the agent read.
+    - The order of the edits in the list is free, because an edit of a short text
+      has no range. So two matches are an error, if no other edit changes one of
+      them.
+    - The cost: an edit cannot change the new text of another edit. The error
+      says `Join them, or move this edit to a later task`.
+    - `replace_all` also changes the new text of an edit that has one of its
+      places. If not, a rename would miss one line.
 

@@ -7,7 +7,7 @@ from typing import Any
 
 from ansible.plugins.action import ActionBase
 
-from aaah.fast import run_aider_edit_batch
+from aaah.aider import run_aider_edit_batch
 
 
 class ActionModule(ActionBase):
@@ -41,4 +41,6 @@ class ActionModule(ActionBase):
         }
         if res["diffs"]:
             out["diff_text"] = "\n".join(res["diffs"])
+        if res["notes"]:
+            out["edit_notes"] = res["notes"]
         return out

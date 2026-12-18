@@ -19,6 +19,7 @@ TAIL_LINES = 40    # last N lines of stderr/stdout kept per error
 MAX_CHARS = 4000   # hard cap on output kept per error
 LABEL_CHARS = 60   # cap on loop item labels
 DIFF_LINES = 200   # cap on diff lines kept per task
+HEAD_CHARS = 400   # cap on the first line of an error
 MAX_TARGETS = 4    # max target paths/labels shown inline per task
 
 KEYS = ('changed', 'ok', 'failed', 'ignored', 'skipped')
@@ -55,6 +56,7 @@ class CallbackModule(CallbackBase):
         self._has_detail = False
         self._first_failed_task = 0
         self._first_failed_title = ''
+        self._first_failed_action = ''
 
     # ---------- output ----------
 
@@ -108,6 +110,7 @@ class CallbackModule(CallbackBase):
         if self._cur['failed'] > 0 and self._first_failed_task == 0:
             self._first_failed_task = self._n
             self._first_failed_title = self._task_title(self._task)
+            self._first_failed_action = self._short_action(self._task)
         if not self._is_quiet():
             action = getattr(self._task, 'action', '') or ''
             is_check = bool(context.CLIARGS.get('check'))
@@ -192,7 +195,7 @@ class CallbackModule(CallbackBase):
             head.append(f'rc {rc}:')
         msg = str(res.get('msg') or '').strip()
         first, _, rest = msg.partition('\n')
-        head.append(first[:200] or 'failed')
+        head.append(first[:HEAD_CHARS] or 'failed')
         self._errs.append('> ' + ' '.join(head))
         body = [rest] if rest else []
         err_stream = ''
@@ -322,10 +325,19 @@ class CallbackModule(CallbackBase):
         if isinstance(diff_text, str) and diff_text:
             self._errs.extend(diff_text.splitlines())
 
+    def _record_edit_notes(self, r):
+        # what aider_edit skipped, and what happened to it: always show it
+        for x in self._loop_items(r._result) or [r._result]:
+            notes = x.get('edit_notes')
+            if isinstance(notes, list) and notes:
+                self._has_detail = True
+                self._errs.extend(f'> {line}' for line in notes)
+
     def v2_runner_on_ok(self, r):
         self._count(r)
         self._debug(r)
         self._record_diff_text(r)
+        self._record_edit_notes(r)
 
     def v2_runner_on_skipped(self, r):
         # Ansible strips 'skipped' from the result before this call
@@ -351,6 +363,7 @@ class CallbackModule(CallbackBase):
             json.dumps({
                 'failed_task': self._first_failed_task,
                 'failed_title': self._first_failed_title,
+                'failed_action': self._first_failed_action,
             }),
             encoding='utf-8',
         )

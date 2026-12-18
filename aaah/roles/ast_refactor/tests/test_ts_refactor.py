@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -171,6 +172,23 @@ class TestTsRefactorBackend(unittest.TestCase):
         )
         self.assertFalse(again["changed"])
         self.assertEqual(again["diff"], "")
+
+    def test_undo_restores_a_moved_file_and_its_importers(self) -> None:
+        from unittest import mock
+
+        from aaah.fast import apply_undo, run_role_helper
+
+        self._write_tsconfig()
+        self._write("src/a.ts", "export function foo() {\n  return 1;\n}\n")
+        self._write("src/b.ts", 'import { foo } from "./a";\n\nexport const x = foo();\n')
+        before = {p.name: p.read_text() for p in self.root.rglob("*.ts")}
+        req = {"root": str(self.root), "op": "move_file", "path": "src/a.ts", "to": "src/lib/c.ts"}
+        with mock.patch.dict(os.environ, {"AAAH_STATE_DIR": str(self.root / ".state")}):
+            res = run_role_helper("ast_refactor/files/ast_refactor.py", req)
+            self.assertEqual(res, {"changed": True})
+            self.assertIn("./lib/c", (self.root / "src/b.ts").read_text())
+            apply_undo()
+        self.assertEqual({p.name: p.read_text() for p in self.root.rglob("*.ts")}, before)
 
     def test_rename_class_method_and_local_var(self) -> None:
         self._write_tsconfig()

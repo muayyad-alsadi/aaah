@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import itertools
 import os
 import shutil
 import sys
@@ -11,6 +12,7 @@ import tempfile
 import unittest
 from collections.abc import Generator
 from pathlib import Path
+from typing import Any, ClassVar
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -28,11 +30,11 @@ from aaah.fast import (  # noqa: E402
     apply_undo,
     find_js_format_cmd,
     list_undo,
-    record_undo,
     run_text_replace_batch,
     state_dir,
     validate_and_write,
 )
+from aaah.records import FileWrite, TaskRecords  # noqa: E402
 
 
 @contextlib.contextmanager
@@ -127,7 +129,7 @@ class TestFastEngine(unittest.TestCase):
             dup.write_text("x\nx\n", encoding="utf-8")
             with self.assertRaises(FastEditError) as ctx_dup:
                 run_text_replace_batch([{"path": str(dup), "old_text": "x\n", "new_text": "y\n"}])
-            self.assertIn("there 2 times", str(ctx_dup.exception))
+            self.assertIn("2 matches: ", str(ctx_dup.exception))
             self.assertEqual(dup.read_text(encoding="utf-8"), "x\nx\n")
 
             with self.assertRaises(FastEditError) as ctx_miss:
@@ -273,7 +275,8 @@ class TestFastEngine(unittest.TestCase):
                     self.assertEqual(target.read_text(encoding="utf-8"), "hello world\n")
                     self.assertEqual(list_undo(), [])
 
-                    record_undo([(target, b"hello world\n")], cwd=d)
+                    write = FileWrite(target, b"hello world\n", b"hello aaah\n")
+                    TaskRecords(check=False, cwd=d).commit([write])
                     self.assertEqual(len(list_undo(cwd=d)), 1)
                 finally:
                     if prev is None:
@@ -304,6 +307,16 @@ class TestFastEngine(unittest.TestCase):
         self.assertIs(nested[0].get("when"), False)
         self.assertIs(nested[1].get("when"), False)
 
+
+    def test_verify_runs_a_readonly_command_again_for_a_template(self) -> None:
+        tasks: list[dict[str, object]] = [
+            {"command": "just lint", "changed_when": False, "register": "lint"},
+            {"command": "git rev-parse HEAD", "changed_when": False, "register": "rev"},
+            {"command": "touch x", "register": "rev2"},
+            {"copy": {"dest": "a", "content": "{{ rev.stdout }} {{ rev2.rc }}"}, "when": "lint.rc == 0"},
+        ]
+        _skip_verify_tasks(tasks)
+        self.assertEqual([task.get("check_mode") for task in tasks], [None, False, None, None])
 
     def test_verify_skips_copy_from_deleted_source(self) -> None:
         tasks: list[dict[str, object]] = [
@@ -478,6 +491,31 @@ class TestIndentRepair(unittest.TestCase):
                 )
 
 
+    def test_two_matches_is_a_call_to_action(self) -> None:
+        """The message gives the places, and each option that it names works."""
+        text = "a = 1\nx = 1\nb = 1\nx = 1\n"
+        edit: dict[str, object] = {"path": "s.py", "old_text": "x = 1", "new_text": "x = 2"}
+        with tempfile.TemporaryDirectory() as tmp, _chdir(tmp):
+            path = Path("s.py")
+            path.write_text(text, encoding="utf-8")
+            with self.assertRaises(FastEditError) as ctx:
+                run_text_replace_batch([edit])
+            self.assertEqual(
+                str(ctx.exception).split("\n")[0],
+                "edit #1: 2 matches: s.py:2, s.py:4. Add a line to old_text, or set replace_all: true",
+            )
+            self.assertEqual(path.read_text(encoding="utf-8"), text)
+            run_text_replace_batch([{**edit, "old_text": "b = 1\nx = 1", "new_text": "b = 1\nx = 2"}])
+            self.assertEqual(path.read_text(encoding="utf-8"), "a = 1\nx = 1\nb = 1\nx = 2\n")
+            path.write_text(text, encoding="utf-8")
+            run_text_replace_batch([{**edit, "replace_all": True}])
+            self.assertEqual(path.read_text(encoding="utf-8"), text.replace("x = 1", "x = 2"))
+            # Many places: the first five, and two on one line are one place.
+            path.write_text("z z\n" * 7, encoding="utf-8")
+            with self.assertRaises(FastEditError) as many:
+                run_text_replace_batch([{**edit, "old_text": "z", "new_text": "w"}])
+            self.assertIn("14 matches: s.py:1, s.py:2, s.py:3, s.py:4, s.py:5 .... Add", str(many.exception))
+
     def test_replace_all_and_idempotency(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "plan.md"
@@ -526,7 +564,13 @@ class TestIndentRepair(unittest.TestCase):
         self.assertIn("unclosed block @a", str(cm_unclosed.exception))
         with self.assertRaises(SystemExit) as cm_unknown:
             _parse_jsonl('{"copy": {"dest": "a", "@content": "nope"}}\n')
-        self.assertIn("unknown block ref @nope", str(cm_unknown.exception))
+        self.assertEqual(str(cm_unknown.exception), "aaah: no block @nope. Add <<< @nope")
+        with self.assertRaises(SystemExit) as cm_typo:
+            _parse_jsonl('<<< @p\nx\n>>> @p\n<<< @q\ny\n>>> @q\n{"copy": {"dest": "a", "@content": "b"}}\n')
+        self.assertEqual(
+            str(cm_typo.exception),
+            "aaah: no block @b. Blocks: @p, @q. Correct the name, or add <<< @b",
+        )
         with self.assertRaises(SystemExit) as cm_dup:
             _parse_jsonl("<<< @a\nx\n>>> @a\n<<< @a\ny\n>>> @a\n")
         self.assertIn("duplicate block @a", str(cm_dup.exception))
@@ -736,16 +780,14 @@ class TestAiderEdit(unittest.TestCase):
             with self.assertRaises(FastEditError) as ctx_multi:
                 run_aider_edit_batch(multi_bad, mode="apply")
             err_msg = str(ctx_multi.exception)
-            self.assertIn("block #2:", err_msg)
-            self.assertIn("block #3:", err_msg)
-            self.assertIn("matched as mid-line substring on L2", err_msg)
-            self.assertIn("atomic: 0 files written", err_msg)
+            self.assertIn("chunk #2:", err_msg)
+            self.assertIn("chunk #3:", err_msg)
+            self.assertIn("SEARCH is a part of L2", err_msg)
+            self.assertIn("0 files written. Correct the chunks", err_msg)
             self.assertEqual(f1.read_text(encoding="utf-8"), "a = 1\n")
 
 
-class TestDeleteAndMove(unittest.TestCase):
-    CHUNK = "def g():\n    a = 1\n    return a\n\n\n"
-
+class FileCase(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -759,6 +801,101 @@ class TestDeleteAndMove(unittest.TestCase):
         path.write_bytes(text.encode("utf-8"))
         return path
 
+
+class TestAstUndo(FileCase):
+    FILES: ClassVar[dict[str, str]] = {
+        "pkg/__init__.py": "",
+        "pkg/a.py": "def foo():\n    return 1\n\n\ndef rest():\n    return foo()\n",
+        "pkg/b.py": "from pkg.a import foo\n\n\ndef go():\n    return foo()\n",
+    }
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.root / "pkg").mkdir()
+        for name, text in self.FILES.items():
+            self._file(name, text)
+
+    def _now(self) -> dict[str, str]:
+        return {p.relative_to(self.root).as_posix(): p.read_text() for p in self.root.rglob("*.py")}
+
+    def _ast(self, run: str, **req: object) -> dict[str, object]:
+        from aaah.fast import run_role_helper
+
+        with mock.patch.dict(os.environ, {"AAAH_RUN_ID": run}):
+            return run_role_helper("ast_refactor/files/ast_refactor.py", {"root": str(self.root), **req})
+
+    def _replace(self, run: str, old: str, new: str) -> None:
+        edit = {"path": str(self.root / "pkg/a.py"), "old_text": old, "new_text": new}
+        with mock.patch.dict(os.environ, {"AAAH_RUN_ID": run}):
+            run_text_replace_batch([edit])
+
+    def test_undo_restores_all_files_of_a_rename_only(self) -> None:
+        self._replace("1", "return 1", "return 2")
+        edited = self._now()
+        self.assertTrue(self._ast("2", op="rename", path="pkg/a.py", symbol="foo", to="bar")["changed"])
+        self.assertIn("import bar", self._now()["pkg/b.py"])
+        self.assertEqual(len(apply_undo()), 2)
+        self.assertEqual(self._now(), edited)
+        apply_undo()
+        self.assertEqual(self._now(), self.FILES)
+
+    def test_undo_removes_new_files_and_restores_moved_files(self) -> None:
+        (self.root / "pkg/a.py").chmod(0o755)
+        for req in (
+            {"op": "move", "path": "pkg/a.py", "symbol": "foo", "to": "pkg/new.py"},
+            {"op": "move_file", "path": "pkg/a.py", "to": "pkg/c.py"},
+        ):
+            with self.subTest(req["op"]):
+                self.assertTrue(self._ast(req["op"], **req)["changed"])
+                self.assertIn(req["to"], self._now())
+                apply_undo()
+                self.assertEqual(self._now(), self.FILES)
+                self.assertEqual((self.root / "pkg/a.py").stat().st_mode & 0o777, 0o755)
+
+    def test_one_undo_for_a_batch_with_edits_and_a_rename(self) -> None:
+        self._replace("1", "return 1", "return 2")
+        self._ast("1", op="rename", path="pkg/a.py", symbol="foo", to="bar")
+        self._replace("1", "return 2", "return 3")
+        self.assertEqual(len(list_undo()), 1)
+        apply_undo()
+        self.assertEqual(self._now(), self.FILES)
+
+    def test_a_tool_that_stops_after_one_file_can_be_undone(self) -> None:
+        from types import SimpleNamespace
+
+        def run(req: dict[str, object]) -> None:
+            self._file("pkg/a.py", "broken\n")
+            raise RuntimeError("stopped")
+
+        with mock.patch.dict("aaah.fast._ROLE_MODS", {"ast_refactor/files/ast_refactor.py": SimpleNamespace(run=run)}):
+            self.assertTrue(self._ast("1", op="rename", path="pkg/a.py")["failed"])
+        apply_undo()
+        self.assertEqual(self._now(), self.FILES)
+
+    def test_check_and_no_change_save_no_record(self) -> None:
+        req = {"op": "rename", "path": "pkg/a.py", "symbol": "foo", "to": "bar"}
+        self.assertTrue(self._ast("1", check=True, **req)["changed"])
+        self.assertEqual(list_undo(), [])
+        self._ast("2", **req)
+        self.assertFalse(self._ast("3", **req)["changed"])
+        self.assertEqual(len(list_undo()), 1)
+
+    def test_undo_restores_files_above_root_in_the_same_git_project(self) -> None:
+        from aaah.records import TaskRecords
+
+        self._file("top.py", "x = 1\n")
+        req = {"root": str(self.root / "pkg"), "path": "a.py"}
+        for git in (False, True):
+            with self.subTest(git=git):
+                if git:
+                    (self.root / ".git").mkdir()
+                files = TaskRecords(check=False).snapshot(req)
+                self.assertEqual("top.py" in {p.name for p in files}, git)
+
+
+class TestDeleteAndMove(FileCase):
+    CHUNK = "def g():\n    a = 1\n    return a\n\n\n"
+
     @staticmethod
     def _block(path: Path, old: str, new: str) -> str:
         return f"{path}\n<<<<<<< SEARCH\n{old}=======\n{new}>>>>>>> REPLACE\n"
@@ -769,7 +906,7 @@ class TestDeleteAndMove(unittest.TestCase):
         for name, text in (("lf", "b = 2\nc = 3\n"), ("crlf", "b = 2\r\nc = 3\r\n"), ("eof", "b = 2\nc = 3")):
             with self.subTest(name):
                 path = self._file(f"{name}.txt", text)
-                with self.assertRaisesRegex(FastEditError, "there 0 times"):
+                with self.assertRaisesRegex(FastEditError, "SEARCH not found"):
                     run_aider_edit_batch(self._block(path, "b = 9\n", ""))
                 with self.assertRaisesRegex(FastEditError, "there 0 times"):
                     run_text_replace_batch([{"path": str(path), "old_text": "b = 9\n", "new_text": ""}])
@@ -819,7 +956,7 @@ class TestDeleteAndMove(unittest.TestCase):
         for name, text in (("lf", "a = 1\nreturn x\n"), ("eof", "a = 1\nreturn x"), ("indent", "a = 1\n  return x\n")):
             with self.subTest(name):
                 path = self._file(f"{name}.txt", text)
-                with self.assertRaisesRegex(FastEditError, "there 0 times"):
+                with self.assertRaisesRegex(FastEditError, "SEARCH not found"):
                     run_aider_edit_batch(self._block(path, "a = 9\n", "return x\n"))
                 with self.assertRaisesRegex(FastEditError, "there 0 times"):
                     self._replace(path, "a = 9\n", "return x\n")
@@ -849,7 +986,7 @@ class TestDeleteAndMove(unittest.TestCase):
 
     def test_expanding_edit_with_new_text_elsewhere(self) -> None:
         path = self._file("a.txt", "foo\nfoobar\n")
-        with self.assertRaisesRegex(FastEditError, "there 2 times"):
+        with self.assertRaisesRegex(FastEditError, "2 matches: "):
             self._replace(path, "foo", "foobar")
         self.assertEqual(self._replace(path, "foo", "foobar", replace_all=True), 1)
         self.assertEqual(path.read_text(encoding="utf-8"), "foobar\nfoobar\n")
@@ -868,16 +1005,93 @@ class TestDeleteAndMove(unittest.TestCase):
         edits = [(self.CHUNK, ""), ("class A:\n", self.CHUNK + "class A:\n")]
         blocks = "".join(self._block(path, old, new) for old, new in edits)
         json_edits = [{"path": str(path), "old_text": o, "new_text": n} for o, n in edits]
-        self.assertEqual(run_aider_edit_batch(blocks)["changed"], 2)
-        after = path.read_bytes()
+        before = path.read_bytes()
+        both: list[tuple[Any, Any]] = [
+            (run_aider_edit_batch, blocks),
+            (run_text_replace_batch, json_edits),
+        ]
+        for run, batch in both:
+            path.write_bytes(before)
+            self.assertEqual(run(batch)["changed"], 2)
+            after = path.read_bytes()
+            for mode in ("check", "apply"):
+                for atomic in (True, False):
+                    res = run(batch, mode=mode, atomic=atomic)
+                    self.assertEqual((res["changed"], res["files"]), (0, []))
+            self.assertEqual(path.read_bytes(), after)
+        self.assertEqual(len(list_undo()), 2)
+        # The file changed since: the block must not be deleted from its new place.
+        path.write_bytes(after + b"# later\n")
         for mode in ("check", "apply"):
-            for atomic in (True, False):
-                res = run_aider_edit_batch(blocks, mode=mode, atomic=atomic)
-                self.assertEqual((res["changed"], res["files"]), (0, []))
-                res = run_text_replace_batch(json_edits, mode=mode, atomic=atomic)
-                self.assertEqual((res["changed"], res["files"]), (0, []))
-        self.assertEqual(path.read_bytes(), after)
-        self.assertEqual(len(list_undo()), 1)
+            self.assertEqual(run_text_replace_batch(json_edits, mode=mode)["changed"], 0)
+        self.assertEqual(path.read_bytes(), after + b"# later\n")
+
+
+class TestTailToHead(FileCase):
+    """text_replace: an edit sees the file before the task, in any order."""
+
+    def _edit(self, text: str, *edits: tuple[str, str] | tuple[str, str, bool]) -> str:
+        """Run the edits in each order: the result is the same, and a second run changes nothing."""
+        results = set()
+        for order in itertools.permutations(edits):
+            path = self._file("t.txt", text)
+            batch: list[dict[str, Any]] = [
+                {"path": "t.txt", "old_text": e[0], "new_text": e[1], "replace_all": len(e) > 2}
+                for e in order
+            ]
+            with _chdir(path.parent):
+                try:
+                    run_text_replace_batch(batch)
+                    result = path.read_bytes().decode()
+                    self.assertEqual(run_text_replace_batch(batch, mode="check")["changed"], 0)
+                except FastEditError as exc:
+                    self.assertEqual(path.read_bytes().decode(), text)
+                    result = str(exc).split("\n")[0]
+            results.add(result)
+        if len(edits) > 1 and all(r.startswith("edit #") for r in results):
+            return min(results)
+        self.assertEqual(len(results), 1, results)
+        return results.pop()
+
+    def test_error_has_the_line_that_the_agent_read(self) -> None:
+        got = self._edit("a\nb\nc\nx\nx\n", ("a\n", "1\n2\n3\n4\n"), ("x\n", "y\n"))
+        self.assertIn("2 matches: t.txt:4, t.txt:5. Add a line to old_text", got)
+
+    def test_two_edits_can_share_a_context_line(self) -> None:
+        self.assertEqual(self._edit("a\nb\nc\n", ("a\nb\n", "A\nb\n"), ("b\nc\n", "b\nC\n")), "A\nb\nC\n")
+        self.assertEqual(self._edit("a\nb\n", ("a\n", "a\n1\n"), ("b\n", "2\nb\n")), "a\n1\n2\nb\n")
+
+    def test_swap(self) -> None:
+        self.assertEqual(self._edit("a b a\n", ("a", "b", True), ("b", "a", True)), "b a b\n")
+
+    def test_a_place_of_one_edit_is_not_a_match_for_another(self) -> None:
+        self.assertEqual(self._edit("p\nx\nq\nx\n", ("p\nx\n", "p\ny\n"), ("x\n", "z\n")), "p\ny\nq\nz\n")
+
+    def test_replace_all_and_an_edit_of_one_place(self) -> None:
+        text = "foo(1)\nfoo(2)\n"
+        self.assertEqual(self._edit(text, ("foo", "bar", True), ("foo(1)", "foo(9)")), "bar(9)\nbar(2)\n")
+        self.assertEqual(self._edit(text, ("foo", "food", True), ("foo(1)", "food(9)")), "food(9)\nfood(2)\n")
+
+    def test_crlf_and_no_last_newline(self) -> None:
+        # The edits do not touch the line with the other line ending.
+        got = self._edit("a\r\nb\nc\r\nd", ("a\n", "1\n2\n"), ("c\nd\n", "c\nD\n"))
+        self.assertEqual(got, "1\r\n2\r\nb\nc\r\nD")
+
+    def test_errors_say_what_to_do(self) -> None:
+        step = "Join them, or move this edit to a later task"
+        got = self._edit("a\nb\n", ("a\n", "x\n"), ("x\n", "y\n"))
+        self.assertRegex(got, r"^edit #\d: t\.txt: edit #\d writes old_text, but an edit sees the file")
+        self.assertIn(step, got)
+        cases: list[Any] = [
+            (("a\nb\n", "1\n"), ("b\nc\n", "2\n")),
+            (("a\nb\n", "a\n1\n"), ("b\n", "b\n2\n", True), ("b\n", "3\n")),
+            (("b", "1"), ("b", "2", True)),
+            (("b\n", "b\n1\n"), ("a\nb\n", "a\nb\n2\n")),
+        ]
+        for edits in cases:
+            got = self._edit("a\nb\nc\n", *edits)
+            self.assertRegex(got, r"^edit #\d: edit #\d changes t\.txt:[23] too\. ", edits)
+            self.assertIn(step, got)
 
 
 class TestJsTsValidationAndFormat(unittest.TestCase):

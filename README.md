@@ -70,8 +70,12 @@ aaah <<'JSONL'
 <<< @b
 pkg/cli.py
 <<<<<<< SEARCH
+def run_build(args):
+...body
     return err
 =======
+def run_build(args):
+...body
     return f"build: {err}"
 >>>>>>> REPLACE
 >>> @b
@@ -103,7 +107,9 @@ aaah site-playbook.yml
 to `atomic: true` (all-or-nothing preflight: every block or edit is matched and
 syntax-checked in memory first, zero files are written if anything fails, and
 every failing block or edit is reported in one pass). Pass `"atomic": false` to
-opt into per-file commits. On any failure, `aaah` saves the batch to
+opt into per-file commits. `aaah undo` restores all `aider_edit`, `text_replace`,
+`copy`, `ast_refactor` and `ast_restructure` changes of one run (not `file` or
+shell commands). On any failure, `aaah` saves the batch to
 `last.jsonl` outside the repo; you can patch `last.jsonl` with `aaah` itself
 (without clearing it) and run `aaah --retry --from-failed` to resume from the
 failed task.
@@ -147,6 +153,10 @@ aaah --init golang
 aaah --init typescript
 aaah --init python,ts
 aaah --init go,ts
+
+# Leave out the AST tasks (`ast_refactor`, `ast_restructure`)
+aaah --init no-ast
+aaah --init python,no-ast
 ```
 
 Then start or refresh your agent session with one short message:
@@ -191,9 +201,19 @@ Stock Ansible text modules were designed for config files, not source code:
     `SEARCH/REPLACE` blocks with the file path above each block. Zero JSON
     escaping, zero leading-space shift, empty `SEARCH` creates a file, empty
     `REPLACE` deletes lines, and CRLF + EOF line endings are preserved.
+    `...name` skips and captures long text, so an agent can keep, move, or
+    delete it without typing it again. A skip ends at the first match of the next
+    line; `path:START-END` gives another place. It is a patch: it compares text,
+    and it does not look at functions or indentation. The chunks of a file are
+    disjoint, listed from head to tail and applied from tail to head. Each one
+    is matched with the file before the task, so an edit never moves the lines
+    of another chunk. Matches are counted between the chunk above and the chunk
+    below, not in the file.
   - **`text_replace`** (`edits: [{path, old_text, new_text, replace_all?}]`,
     `autofix`?): exact byte-substring edits for short inline replacements,
     `replace_all: true`, or files containing literal conflict markers.
+    As in `aider_edit`, each edit is matched with the file before the task, and
+    the edits are applied from tail to head. Their order in the list is free.
   - **AST refactoring roles**: unified `ast_refactor` and `ast_restructure`
     roles for Python (`rope`), Go (`gopls`, `gofmt -r`, `rsc.io/rf`), and
     JS/TS (`typescript`) perform deterministic AST refactors (renames—including

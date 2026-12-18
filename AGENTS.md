@@ -29,7 +29,10 @@ just publish      # build, check, and upload to PyPI (requires consent)
   raw blocks (`<<< @name`), automatic `--check` verification (`--no-verify`),
   external-state retry (`--retry`), `--init`, `--roles`, and `undo`.
 - `aaah/fast.py`: in-process `text_replace` engine (`replace_all`, autofix,
-  auto-validation), closest-window diffs, and external undo ring.
+  auto-validation) and closest-window diffs.
+- `aaah/aider.py`: in-process `aider_edit` engine (parse, capture, paste, errors).
+- `aaah/match.py`: finds the one place of a `SEARCH` chunk with `...` marks (text only).
+- `aaah/records.py`: run records (undo ring, write order, proof of a done edit).
 - `aaah/aaah_workarounds.py`: Ansible import/startup cache.
 - `aaah/action_plugins/`: in-process Ansible action plugins (`copy`,
   `aider_edit`, `text_replace`, `ast_refactor`, `ast_restructure`, `normal`).
@@ -44,65 +47,113 @@ just publish      # build, check, and upload to PyPI (requires consent)
 
 - Do NOT publish to PyPI (`just publish`) or push to a remote without explicit
   user consent.
+- Agents MUST NOT start a model eval on their own, with any model, and MUST NOT
+  offer to. Only a human invokes an eval (`docs/eval-*.md`), with a direct
+  prompt. A goal or a plan does not give permission.
+- Lesson 10 in `docs/rationale.md` is sealed: a patch is a set of disjoint
+  chunks, listed from head to tail and applied from tail to head, and matches
+  are counted in the valid range. `aider_edit` processes text, not code: do NOT
+  add functions, indentation, or a language to the matching. Call the parts of
+  a patch chunks, not blocks. If another goal conflicts with this rule, the rule
+  wins: change the messages or the docs, or ask the user. Do NOT change or
+  skip the `test_v2_lesson_10_*` tests, without explicit user consent.
+- An error message is a call to action, not an opportunity to cry over spilled
+  milk. When `aaah` exits with non-zero, for any task and any reason, the message
+  MUST give the next step that fixes it. Do not whine about the past: say what
+  went wrong only as far as it helps the agent to act. A message with no next
+  step is a bug. Keep it short: a machine reads it, so it is not an essay. The
+  same rule applies to warnings and notes. Examples:
+  - Milk. Whining: "the milk is spilled". Call to action: "wipe the floor, then
+    fill the glass again from the bottle in the fridge".
+  - Edit. Whining: "ambiguous target". Call to action: "2 matches. Write the path
+    as one of: `file.py:12-20`, `file.py:45-53`".
+  - Database user. Whining: "access denied". Call to action: "cannot log in as
+    `postgres`. Set `login_password`, then send the task again".
 - Keep `aaah` Python-default (core + `rope`) with Go and JS/TS AST support
   using external project tools (`gopls`/`goimports`/`rf`, `node`/`typescript`).
 
 ## Agent Tooling (aaah)
 
-- Agents MUST author file creates, edits, refactors, and deletes through
-  `aaah <<'JSONL'` (one JSON task per line; `pip3 install aaah`) in one
-  planned, idempotent Ansible task list. Agents MUST NOT use ad-hoc inline
-  scripts, shell redirection, or built-in edit tools for those changes.
-- Agents MUST put every file change of the chore in one task list. A task list
-  can create, edit, move, and delete files, so agents MUST NOT split the chore
-  into several batches. Follow-ups after that are left to the agent's best
-  judgment.
-- Agents MUST inspect related files with one shell command, and MUST NOT issue
-  one read call per file.
-- Agents MUST NOT write text before the first tool call or between tool calls.
-  Agents MUST finish the work and its verification, then send one final
-  summary.
-- Agents MUST NOT run `aaah --help`, `aaah --roles`, or `aaah --version`; this
-  section is complete.
-- Agents SHOULD log any failure departure in `docs/agents/failure-acks.md`.
-- **How `aaah` differs from `ansible-playbook`:**
-  - Pipe JSONL (`{...}` per line) with named raw blocks (`<<< @name` …
-    `>>> @name` bound via `"@key": "name"`) on stdin.
-  - Ansible task-level keywords such as `register`, `when`, and `changed_when` are supported beside the action key.
-  - Runs `aider_edit`, `text_replace`, `copy`, `file`, `ast_refactor`, and `ast_restructure` directly in-process. Action params are shown below and in the examples.
-  - Agents SHOULD NOT do deterministic AST edits using `aider_edit` or
-    `text_replace`, and SHOULD use AST tasks so every reference in scope
-    updates cleanly:
-    - Python AST: `ast_refactor` (`op`:
-      `rename`|`move`|`move_file`|`signature`|`inline`|`imports`; `path`,
-      `symbol`?, `to`?, `params`?), `ast_restructure` (`pattern`, `goal`,
-      `paths`?).
-    - Go AST: `ast_refactor` (`op`: `rename`|`move`|`imports`|`modernize`;
-      `path`, `symbol`?, `to`?), `ast_restructure` (`pattern`+`goal` or
-      `script`; `paths`?).
-    - JS/TS AST: `ast_refactor` (`op`: `rename`|`move`|`move_file`|`imports`;
-      `path`, `symbol`?, `to`?).
-  - For literal edits: `aider_edit` (`@blocks`, `autofix`?) for multi-line
-    Aider `SEARCH/REPLACE` blocks (file path above each block);
-    `text_replace` (`edits: [{path, old_text, new_text, replace_all?}]`,
-    `autofix`?) for exact substring edits.
-  - Auto-verifies idempotency (`--check`), creates parent dirs on `copy`,
-    keeps `{{ }}`/`${{ }}` literal when no vars apply, and validates
-    `.py`/`.go`/`.js`/`.ts`/`.tsx`/`.jsx`/`.json`/`.yml`/`.xml`/`.svg`/`.ini`
-    before write.
-  - `ast_refactor` (`op: move`) auto-creates missing destination files/folders.
-  - Stores retry and undo state outside the repo (`aaah --retry
-    [--from-failed]`, `aaah undo`) so `git status` stays clean.
+MUST, MUST NOT, SHOULD, SHOULD NOT: RFC 2119. Setup: `pip3 install aaah`.
+
+`aaah` = Ansible as a harness. One batch is one planned, idempotent Ansible task
+list: validated before each write, checked by a second run, and undone with
+`aaah undo`. `sed` and scripts do none of this.
+
+**Workflow**
+
+- MUST create, edit, move, and delete files with `aaah <<'JSONL'`. MUST NOT use
+  built-in edit tools, inline scripts, `sed -i`, or `>` for this.
+- MUST put all file changes in one batch. MUST NOT send another batch unless a
+  task failed or a result gave new facts.
+- MUST read related files with one shell command. MUST NOT send one read call
+  per file.
+- MUST NOT write text before the first tool call or between tool calls. MUST
+  send one summary at the end.
+- MUST NOT run `aaah --help`, `--roles`, `--version`, or `--check`. For actions
+  that are not here, MUST read `docs/agents/ansible.md`.
+- If you break a rule here, MUST tell the user in the summary or append it to
+  `docs/agents/failure-acks.md`.
+
+**Which action**
+
+- If an `op` below does the change to existing code (rename, move, …): MUST use
+  `ast_refactor`. AST tasks are deterministic: the same input gives the same
+  result, and all references change. Text that you type is not.
+  - Python AST: `ast_refactor` (`op`:
+    `rename`|`move`|`move_file`|`signature`|`extract`|`inline`|`imports`;
+    `path`, `symbol`?, `to`?, `lines`?, `params`?). Same code pattern in many
+    places: MUST use `ast_restructure` (`pattern`, `goal`, `paths`?).
+  - Go AST: `ast_refactor` (`op`:
+    `rename`|`move`|`extract`|`imports`|`modernize`; `path`, `symbol`?, `to`?,
+    `lines`?). Same code pattern in many places: MUST use `ast_restructure`
+    (`pattern`+`goal` or `script`; `paths`?).
+  - JS/TS AST: `ast_refactor` (`op`:
+    `rename`|`move`|`move_file`|`extract`|`imports`; `path`, `symbol`?, `to`?,
+    `lines`?).
+  - If an AST task still fails after the step in its message, or its result is
+    wrong, MUST use `aider_edit`. MUST NOT use `sed` or your own script.
+- Other edits: `aider_edit` (`@blocks`, `autofix`?).
+- One short string: `text_replace`
+  (`edits: [{path, old_text, new_text, replace_all?}]`, `autofix`?).
+- New file: `copy`. Delete: `file` with `"state": "absent"`.
+- `autofix: true` fixes the imports (Python, Go) or formats the file (JS/TS).
+
+**`aider_edit`**
+
+- MUST write the file path above each chunk. If a chunk matches more than once,
+  MUST add its exact first and last line: `path:START-END`.
+- SHOULD NOT type more than 5 lines that exist already. `...name` in SEARCH
+  and in REPLACE keeps them. `...` only in SEARCH deletes them.
+
+**JSONL**
+
+- One JSON task per line. Long text: `<<< @name` … `>>> @name`, bound with
+  `"@key": "name"`.
+- Ansible task keywords go beside the action: `register`, `when`,
+  `changed_when`, `loop`, `vars`.
+- `{{ name }}` is filled in if `name` comes from `loop`, `vars`, `register`,
+  `set_fact`, or `-e`. Other `{{ }}` and raw blocks stay literal.
+
+**After an error**
+
+- MUST do the step that the message gives. MUST NOT send tasks again that show
+  `changed`.
+- `aaah undo` restores the last batch, but not `file` and `command`.
 
 One-batch example:
 
 ```bash
 aaah <<'JSONL'
 <<< @b
-pkg/cli.py
+pkg/cli.py:20-45
 <<<<<<< SEARCH
+def run_build(args):
+...body
     return err
 =======
+def run_build(args):
+...body
     return f"build: {err}"
 >>>>>>> REPLACE
 >>> @b
@@ -110,6 +161,7 @@ pkg/cli.py
 # Note
 >>> @content
 {"copy": {"dest": "docs/note.md", "@content": "content"}}
+{"file": {"path": "old.txt", "state": "absent"}}
 {"aider_edit": {"@blocks": "b", "autofix": true}, "register": "ed"}
 {"command": "just lint", "when": "ed.changed", "changed_when": false}
 {"text_replace": {"edits": [{"path": "README.md", "old_text": "v1", "new_text": "v2"}]}}
@@ -117,6 +169,7 @@ pkg/cli.py
 {"ast_refactor": {"op": "signature", "path": "pkg/cli.py", "symbol": "run_build", "params": {"add": [{"name": "dry_run", "default": "False"}]}}}
 {"ast_restructure": {"pattern": "old_call(${a}, ${b})", "goal": "new_call(${b}, ${a})", "paths": ["pkg/"]}}
 {"ast_refactor": {"op": "rename", "path": "internal/local/file.go", "symbol": "Tree.WriteAt", "to": "writeAt"}}
+{"ast_restructure": {"pattern": "interface{}", "goal": "any", "paths": ["internal/local"]}}
 {"ast_refactor": {"op": "rename", "path": "src/app.ts", "symbol": "buildConfig", "to": "loadConfig"}}
 JSONL
 ```

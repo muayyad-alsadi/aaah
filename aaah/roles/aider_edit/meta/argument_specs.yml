@@ -3,7 +3,15 @@ argument_specs:
     short_description: Apply full-line Aider SEARCH/REPLACE blocks across one or more files.
     description:
       - Applies verbatim Aider SEARCH/REPLACE blocks with file paths on the line above each block.
-      - Exact unique match per block with automatic CRLF preservation, indent repair, pre-write validation, and undo.
+      - Processes text, not code. It does not look at functions, indentation, or a language.
+      - Exact line match with automatic CRLF preservation, indent repair, pre-write validation, and undo.
+      - The chunks of a file are disjoint; no two chunks share a line. List them from head to tail.
+      - Each chunk is matched with the file as it is before the task, so line numbers from one read of the file fit all chunks.
+      - Chunks are applied from tail to head, because an edit moves only the lines below it.
+      - Matches are counted between the chunk above and the chunk below, not in the file. Equal text elsewhere is not an error.
+      - It is an error only if there is more than one way to put the chunks in the file from head to tail.
+      - A line with ...name in SEARCH skips and captures lines, up to the first match of the next line.
+      - path:START-END gives the place of a chunk, or a later end.
       - Empty SEARCH creates a missing file idempotently; empty REPLACE deletes matched lines.
     options:
       blocks:

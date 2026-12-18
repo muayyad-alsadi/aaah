@@ -25,6 +25,7 @@
           - not _ast_restructure_cmd.changed
         fail_msg: "ast_restructure python smoke failed"
 
+
     - copy:
         dest: '{{ tmp.path }}/go.mod'
         content: |2

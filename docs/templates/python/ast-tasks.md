@@ -1,4 +1,4 @@
-    - Python AST: `ast_refactor` (`op`:
-      `rename`|`move`|`move_file`|`signature`|`inline`|`imports`; `path`,
-      `symbol`?, `to`?, `params`?), `ast_restructure` (`pattern`, `goal`,
-      `paths`?).
+  - Python AST: `ast_refactor` (`op`:
+    `rename`|`move`|`move_file`|`signature`|`extract`|`inline`|`imports`;
+    `path`, `symbol`?, `to`?, `lines`?, `params`?). Same code pattern in many
+    places: MUST use `ast_restructure` (`pattern`, `goal`, `paths`?).

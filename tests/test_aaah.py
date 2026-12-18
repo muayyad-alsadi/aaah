@@ -237,6 +237,136 @@ class TestAaahContract(unittest.TestCase):
             self.assertFalse(last_jsonl.exists())
             self.assertFalse((cwd / ".aaah").exists())
 
+    def test_jsonl_conditions(self) -> None:
+        """Conditions are evaluated, a name that is not a variable stays literal."""
+        reg = '{"command": "echo hi", "register": "r", "changed_when": false}\n'
+        copy = '{"copy": {"dest": "o.txt", "content": "{{ other }}\\n"}, "when": %s}'
+        text = "{{ other }}\n"
+        cases = {
+            "true": (reg + copy % '"r.stdout == \'hi\'"', text),
+            "false": (reg + copy % '"r.stdout == \'no\'"', None),
+            "list": (reg + copy % '["r.rc == 0", "r is success"]', text),
+            "block": (reg + '{"block": [%s], "when": "r.rc == 0"}' % (copy % '"r.rc == 0"'), text),
+            "play": (
+                '{"hosts": "localhost", "gather_facts": false, "tasks": ['
+                + reg.strip() + ", " + copy % '"r.rc == 0"' + "]}",
+                text,
+            ),
+            "result": (
+                '{"command": "echo hi", "register": "r", "until": "r.rc == 0", "retries": 1, '
+                '"delay": 0, "changed_when": "r.rc > 0", "failed_when": "r.rc > 0"}\n'
+                '{"assert": {"that": ["r.stdout == \'hi\'"]}}',
+                None,
+            ),
+        }
+        for name, (batch, want) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                proc = _run([], Path(tmp), stdin=batch + "\n")
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                out = Path(tmp, "o.txt")
+                self.assertEqual(out.read_text(encoding="utf-8") if out.exists() else None, want)
+
+    def test_jsonl_variables(self) -> None:
+        """`{{ name }}` is filled in if name is a variable of the batch. Code stays literal."""
+        reg = '{"command": "echo hi", "register": "r", "changed_when": false}\n'
+        code = "{{ title }} ${{ item }} {% for item in all %}{{ item }}{% endfor %} {{ .item }}\n"
+        cases: dict[str, tuple[str, dict[str, str]]] = {
+            "loop": (
+                '{"copy": {"dest": "{{ item }}.txt", "content": "{{ item | upper }}\\n"}, "loop": ["p", "q"]}',
+                {"p.txt": "P\n", "q.txt": "Q\n"},
+            ),
+            "loop over a result": (
+                reg + '{"copy": {"dest": "{{ f }}.txt", "content": "{{ n }}"}, "loop": "{{ r.stdout_lines }}", '
+                '"loop_control": {"loop_var": "f", "index_var": "n"}}',
+                {"hi.txt": "0"},
+            ),
+            "vars, set_fact, register": (
+                reg + '{"set_fact": {"b": "{{ r.stdout }}!"}}\n'
+                '{"copy": {"dest": "o.txt", "content": "{{ a }} {{ b }}\\n"}, "vars": {"a": "x"}}',
+                {"o.txt": "x hi!\n"},
+            ),
+            "block": (
+                '{"block": [{"copy": {"dest": "{{ a }}.txt", "content": "1\\n"}, "register": "c"}], "vars": {"a": "x"}}\n'
+                '{"copy": {"dest": "o.txt", "content": "{{ a }} {{ c.changed is defined }}\\n"}, "vars": {"a": "y"}}',
+                {"o.txt": "y True\n", "x.txt": "1\n"},
+            ),
+            "code": (
+                json.dumps({"copy": {"dest": "{{ item }}.txt", "content": code}, "loop": ["p"]}),
+                {"p.txt": code},
+            ),
+            "raw block": (
+                '<<< @c\n{{ item }}\n>>> @c\n{"copy": {"dest": "{{ item }}.txt", "@content": "c"}, "loop": ["p"]}',
+                {"p.txt": "{{ item }}\n"},
+            ),
+            "text to edit": (
+                '{"text_replace": {"edits": [{"path": "{{ item }}", "old_text": "old", "new_text": "{{ item }}"}]}, "loop": ["in.md"]}\n'
+                '{"copy": {"src": "in.md", "dest": "o.txt"}}',
+                {"o.txt": "{{ item }}\n"},
+            ),
+            "not a variable": (
+                '{"copy": {"dest": "o.txt", "content": "{{ a }}\\n"}, "vars": {"b": 1}}',
+                {"o.txt": "{{ a }}\n"},
+            ),
+        }
+        for name, (batch, want) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                Path(tmp, "in.md").write_text("old\n", encoding="utf-8")
+                proc = _run([], Path(tmp), stdin=batch + "\n")
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertEqual({p.name: p.read_text(encoding="utf-8") for p in Path(tmp).glob("*.txt")}, want)
+        with tempfile.TemporaryDirectory() as tmp:
+            batch = '{"copy": {"dest": "o.txt", "content": "{{ a }} {{ b }}\\n"}}\n'
+            proc = _run(["-e", "a=1", "-e", '{"b": 2}'], Path(tmp), stdin=batch)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(Path(tmp, "o.txt").read_text(encoding="utf-8"), "1 2\n")
+
+    def test_loop_over_copy_in_the_daemon(self) -> None:
+        # `mode: u+x` needs the copy of Ansible and its temp folder. Run 2 is in a used daemon.
+        batch = (
+            '{"copy": {"dest": "{{ item }}.txt", "content": "new\\n"}, "loop": ["a", "b", "c"]}\n'
+            '{"copy": {"dest": "run.sh", "content": "#!/bin/sh\\n", "mode": "u+x"}}\n'
+        )
+        for run in (1, 2):
+            with self.subTest(run=run), tempfile.TemporaryDirectory() as tmp:
+                files = [Path(tmp, f"{name}.txt") for name in "abc"]
+                for path in files:
+                    path.write_text("old\n", encoding="utf-8")
+                state = {"AAAH_STATE_DIR": str(Path(tmp, "state"))}
+                proc = _run([], Path(tmp), stdin=batch, env_extra=state)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertTrue(os.access(Path(tmp, "run.sh"), os.X_OK))
+                self.assertEqual([path.read_text(encoding="utf-8") for path in files], ["new\n"] * 3)
+                undo = _run(["undo"], Path(tmp), env_extra=state)
+                self.assertEqual(undo.returncode, 0, undo.stdout + undo.stderr)
+                self.assertEqual([path.read_text(encoding="utf-8") for path in files], ["old\n"] * 3)
+
+    def test_the_example_for_agents_runs(self) -> None:
+        section = ROOT / "docs" / "templates" / "python" / "agents-section.md"
+        example = section.read_text(encoding="utf-8").partition("<<'JSONL'\n")[2].partition("JSONL\n```")[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            (cwd / "pkg").mkdir()
+            pad = "\n" * 17
+            body = "    out = args\n    err = old_call(1, out)\n" + "\n" * 22
+            (cwd / "pkg" / "cli.py").write_text(
+                f"def old_call(a, b):\n    return a, b\n{pad}def run_build(args):\n{body}    return err\n",
+                encoding="utf-8",
+            )
+            (cwd / "README.md").write_text("v1\n", encoding="utf-8")
+            just = cwd / "bin" / "just"
+            just.parent.mkdir()
+            just.write_text("#!/bin/sh\necho \"$@\" >> just.log\n", encoding="utf-8")
+            just.chmod(0o755)
+            env = {"PATH": f"{just.parent}{os.pathsep}{os.environ['PATH']}", "AAAH_NO_DAEMON": "1"}
+            proc = _run([], cwd, stdin=example, env_extra=env)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual((cwd / "just.log").read_text(encoding="utf-8"), "lint\n")
+            code = (cwd / "pkg" / "cli.py").read_text(encoding="utf-8")
+            self.assertIn("def run_build(args, dry_run=False):\n    out_path = args\n", code)
+            self.assertIn("    err = new_call(out_path, 1)\n", code)
+            self.assertIn('    return f"build: {err}"\n', code)
+            self.assertEqual((cwd / "README.md").read_text(encoding="utf-8"), "v2\n")
+
     def test_jsonl_copy_auto_unsafe_mkdir_and_validators(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cwd = Path(tmp)

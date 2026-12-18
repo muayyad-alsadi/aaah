@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from aaah.cli import _check_typescript_tools, _detect_langs, _templates_dir
+from aaah.cli import _check_typescript_tools, _detect_langs, _render_init_docs, _templates_dir
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -87,6 +88,30 @@ class TestInit(unittest.TestCase):
             self.assertLess(agents.index("Go AST"), agents.index("JS/TS AST"))
             self.assertIn("Reference (Go, JS/TS)", ansible_md)
 
+    def test_init_no_ast(self) -> None:
+        for choice, example in (("no-ast", "main.go"), ("python,no-ast", "cli.py"), ("no-ast,ts", "app.ts")):
+            with self.subTest(choice), tempfile.TemporaryDirectory() as tmp:
+                cwd = Path(tmp)
+                (cwd / "go.mod").write_text("module example.com/demo\n\ngo 1.24\n", encoding="utf-8")
+                proc = _run_aaah(["--init", choice], cwd)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertNotIn("ast_", proc.stdout)
+                agents, guide = cwd / "AGENTS.md", cwd / "docs" / "agents" / "ansible.md"
+                for path in (agents, guide):
+                    text = path.read_text(encoding="utf-8")
+                    self.assertNotRegex(text, r"(?i)\bast\b|ast_|`(op|goal)`|refactor|\{\{[#^/A-Z]|\n\n\n")
+                self.assertIn(example, agents.read_text(encoding="utf-8"))
+                self.assertIn("- Edits: `aider_edit`", agents.read_text(encoding="utf-8"))
+                # A later init without `no-ast` brings the AST tasks back.
+                proc = _run_aaah(["--init", "python", "--no-verify"], cwd)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                for path in (agents, guide):
+                    self.assertIn("ast_refactor", path.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = _run_aaah(["--init", "no-ast,rust"], Path(tmp))
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("choose from: golang, python, typescript, no-ast", proc.stderr)
+
     def test_detect_langs_orders_by_file_count_and_skips_ignored_dirs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cwd = Path(tmp)
@@ -145,6 +170,64 @@ class TestInit(unittest.TestCase):
                 _check_typescript_tools(cwd)
             self.assertEqual(buf.getvalue(), "")
 
+    def test_init_bullet_is_the_same(self) -> None:
+        """One short rule and one example, the same in each place."""
+        from unittest.mock import patch
+
+        from aaah.fast import run_aider_edit_batch
+
+        rule = "`...name` in SEARCH\n  and in REPLACE keeps them."
+        tpl = _templates_dir()
+        sections = [ROOT / "AGENTS.md", *sorted(tpl.glob("*/agents-section.md"))]
+        self.assertEqual(len(sections), 5)
+        for path in sections:
+            self.assertEqual(path.read_text(encoding="utf-8").count(rule), 1, str(path))
+        # The example has a range: the function is at lines 20 to 45.
+        pad, fill = "\n" * 19, "\n" * 23
+        before = {
+            "python": "def run_build(args):\n    err = 1\n%s    return err\n",
+            "golang": "func run(args []string) error {\n\terr := open()\n%s\treturn err\n}\n",
+            "typescript": "export function load(path: string) {\n  const err = 1;\n%s  return err;\n}\n",
+        }
+        for lang, source in before.items():
+            text = pad + source % fill
+            with self.subTest(lang), tempfile.TemporaryDirectory() as tmp:
+                cwd = Path(tmp)
+                proc = _run_aaah(["--init", lang, "--no-verify"], cwd)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                agents = (cwd / "AGENTS.md").read_text(encoding="utf-8")
+                example = (tpl / lang / "aider-example.md").read_text(encoding="utf-8")
+                self.assertEqual(agents.count(rule), 1)
+                self.assertIn(example.strip(), agents)
+                self.assertEqual(example.count("...body"), 2)
+                name, _, blocks = example.removeprefix("<<< @b\n").removesuffix(">>> @b\n").partition("\n")
+                name, _, place = name.partition(":")
+                self.assertEqual(place, "20-45")
+                target = cwd / name
+                target.parent.mkdir(parents=True)
+                target.write_text(text, encoding="utf-8")
+                with patch.dict(os.environ, {"AAAH_STATE_DIR": str(cwd / "state")}):
+                    result = run_aider_edit_batch(f"{target}:{place}\n{blocks}", validate=False)
+                self.assertEqual(result["changed"], 1)
+                old, new = re.findall(r"\.\.\.body\n(.*)\n(?:=|>)", example)
+                self.assertEqual(target.read_text(encoding="utf-8"), text.replace(old, new))
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = _run_aaah(["--init", "python,ts", "--no-verify"], Path(tmp))
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            agents = (Path(tmp) / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertEqual(agents.count(rule), 1)
+
+    def test_stored_docs_are_the_rendered_templates(self) -> None:
+        for lang in ("python", "golang", "typescript"):
+            agents, ansible = _render_init_docs([lang])
+            for name, text in (("agents-section.md", agents), ("ansible.md", ansible)):
+                with self.subTest(lang, name=name):
+                    stored = (_templates_dir() / lang / name).read_text(encoding="utf-8")
+                    self.assertEqual(stored, text.rstrip("\n") + "\n")
+        agents, ansible = _render_init_docs(["python", "golang", "typescript"])
+        self.assertIn(agents.strip(), (ROOT / "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertEqual(ansible.strip(), (ROOT / "docs/agents/ansible.md").read_text(encoding="utf-8").strip())
+
     def test_templates_list_bundled_roles_without_discovery(self) -> None:
         tpl = _templates_dir()
         py = (tpl / "python" / "agents-section.md").read_text(encoding="utf-8")
@@ -157,7 +240,7 @@ class TestInit(unittest.TestCase):
         self.assertIn("text_replace", ts)
         self.assertNotIn("ast_restructure", ts)
         for text in (py, go, ts):
-            self.assertIn("Agents MUST NOT run `aaah --help`", text)
+            self.assertIn("MUST NOT run `aaah --help`", text)
             self.assertIn("MUST NOT write text before the first tool call", text)
 
     def test_inotify_watcher_triggers_on_touch(self) -> None:

@@ -13,7 +13,7 @@ Usage:
     aaah --jsonl <<'JSONL'                      # newline-delimited JSON tasks (auto-detected)
     aaah --no-verify <<'YML'                    # skip automatic idempotency --check pass
     aaah --retry [--from N | --from-failed]     # retry last failed stdin batch
-    aaah --init [LANGS]                         # wire AGENTS.md & docs/agents/ansible.md
+    aaah --init [LANGS][,no-ast]                # wire AGENTS.md & docs/agents/ansible.md
     aaah --roles                                # list bundled and project roles
     aaah undo [--list]                          # revert the last batch
     aaah --check --diff <<'YML'                 # ansible-playbook flags pass through
@@ -27,6 +27,7 @@ Flags handled by aaah:
     --from N         With --retry, start at 1-based task N (slices bare task list).
     --from-failed    With --retry, start at the task that failed in the last run.
     --init [LANGS]   Wire AGENTS.md and docs/agents/ansible.md (auto or comma-separated).
+                     Add no-ast to leave out the AST tasks.
     --cleanup DIR    Remove DIR in a finally block after the run.
     --roles          List available roles with their descriptions and vars.
     --version        Print aaah version and exit.
@@ -267,14 +268,19 @@ _GO_INSTALL_TOOLS: tuple[tuple[str, str], ...] = (
 )
 
 
-def _check_golang_tools() -> None:
-    """Check Go tooling after --init golang; prompt on TTY or print Markdown."""
+def _check_golang_tools(ast: bool = True) -> None:
+    """Check Go tooling after --init golang; prompt on TTY or print Markdown.
+
+    Without the AST tasks, only goimports (autofix) is of use.
+    """
     import shutil
     import subprocess
 
     missing_base = [name for name in ("go", "gofmt") if not shutil.which(name)]
     missing_tools = [
-        (name, pkg) for name, pkg in _GO_INSTALL_TOOLS if not shutil.which(name)
+        (name, pkg)
+        for name, pkg in _GO_INSTALL_TOOLS
+        if (ast or name == "goimports") and not shutil.which(name)
     ]
     if not missing_base and not missing_tools:
         return
@@ -359,7 +365,7 @@ def _has_typescript_pkg(root: Path, has_node: bool) -> bool:
     return False
 
 
-def _check_typescript_tools(cwd: Path | None = None) -> None:
+def _check_typescript_tools(cwd: Path | None = None, ast: bool = True) -> None:
     """Check Node, TypeScript, and JS/TS formatter config after --init typescript."""
     import shutil
 
@@ -387,7 +393,8 @@ def _check_typescript_tools(cwd: Path | None = None) -> None:
             '`"format": "biome check --write"`) so `aaah` can format edited JS/TS files automatically.'
         )
     if notes:
-        print("\n".join(["", "## JS/TS tools", "", *notes]))
+        text = "\n".join(["", "## JS/TS tools", "", *notes])
+        print(text if ast else text.replace(" and `ast_refactor`", ""))
 
 
 def _maybe_check_init_tools(argv: list[str]) -> None:
@@ -395,11 +402,19 @@ def _maybe_check_init_tools(argv: list[str]) -> None:
     opts, _ = _split_aaah_flags(list(argv))
     if not opts["init_mode"]:
         return
-    langs = _detect_langs(opts["init_lang"])
+    langs, ast = _init_choice(opts["init_lang"])
     if "golang" in langs:
-        _check_golang_tools()
+        _check_golang_tools(ast)
     if "typescript" in langs:
-        _check_typescript_tools()
+        _check_typescript_tools(ast=ast)
+
+
+def _init_choice(explicit: str | None) -> tuple[list[str], bool]:
+    """Return the languages of --init, and False if `no-ast` is in the list."""
+    parts = explicit.split(",") if explicit is not None else []
+    langs = [part for part in parts if part.strip().lower() != "no-ast"]
+    ast = len(langs) == len(parts)
+    return _detect_langs(",".join(langs) if langs else None), ast
 
 
 def _detect_langs(explicit: str | None, cwd: Path | None = None) -> list[str]:
@@ -411,7 +426,7 @@ def _detect_langs(explicit: str | None, cwd: Path | None = None) -> list[str]:
             key = raw.strip().lower()
             if not key or key not in LANG_ALIASES:
                 bad = raw.strip() or explicit
-                sys.exit(f"aaah: unknown --init language {bad!r}; choose from: {valid}")
+                sys.exit(f"aaah: unknown --init language {bad!r}; choose from: {valid}, no-ast")
             canonical = LANG_ALIASES[key]
             if canonical not in langs:
                 langs.append(canonical)
@@ -434,7 +449,14 @@ def _detect_langs(explicit: str | None, cwd: Path | None = None) -> list[str]:
     return ["python"]
 
 
-def _render_init_docs(langs: list[str]) -> tuple[str, str]:
+def _keep_parts(text: str, ast: bool) -> str:
+    """Keep the `{{#AST}}` parts of a template with AST tasks, the `{{^AST}}` parts without."""
+    drop, keep = ("^", "#") if ast else ("#", "^")
+    text = re.sub(rf"^\{{\{{\{drop}AST\}}\}}\n.*?^\{{\{{/AST\}}\}}\n", "", text, flags=re.M | re.S)
+    return text.replace(f"{{{{{keep}AST}}}}\n", "").replace("{{/AST}}\n", "")
+
+
+def _render_init_docs(langs: list[str], ast: bool = True) -> tuple[str, str]:
     """Compose (agents_section, ansible_doc) from docs/templates/ for ordered langs."""
     tpl_root = _templates_dir()
     core_dir = tpl_root / "core"
@@ -443,12 +465,13 @@ def _render_init_docs(langs: list[str]) -> tuple[str, str]:
     if not core_agents.is_file() or not core_ansible.is_file():
         sys.exit(f"aaah: missing core templates under {core_dir}")
 
-    has_restructure = any(lang in ("python", "golang") for lang in langs)
-    direct_tasks = (
-        "`aider_edit`, `text_replace`, `copy`, `file`, `ast_refactor`, and `ast_restructure`"
-        if has_restructure
-        else "`aider_edit`, `text_replace`, `copy`, `file`, and `ast_refactor`"
-    )
+    has_restructure = ast and any(lang in ("python", "golang") for lang in langs)
+    if has_restructure:
+        direct_tasks = "`aider_edit`, `text_replace`, `copy`, `file`, `ast_refactor`, and `ast_restructure`"
+    elif ast:
+        direct_tasks = "`aider_edit`, `text_replace`, `copy`, `file`, and `ast_refactor`"
+    else:
+        direct_tasks = "`aider_edit`, `text_replace`, `copy`, and `file`"
     restructure_role = (
         "- `ast_restructure`: project-wide AST pattern rewrite (Python `rope`, Go `gofmt -r` / `rf`).\n"
         "  Vars: `pattern`?, `goal`?, `paths`?, `args`?, `imports`?, `script`?, `root`?.\n"
@@ -477,13 +500,12 @@ def _render_init_docs(langs: list[str]) -> tuple[str, str]:
 
     lang_title = ", ".join(_LANG_TITLES.get(lang, lang) for lang in langs)
 
-    agents_text = core_agents.read_text(encoding="utf-8")
-    agents_text = agents_text.replace("{{DIRECT_TASKS}}", direct_tasks)
+    agents_text = _keep_parts(core_agents.read_text(encoding="utf-8"), ast)
     agents_text = agents_text.replace("{{AST_TASKS}}", "\n".join(ast_tasks_parts))
     agents_text = agents_text.replace("{{AIDER_EXAMPLE}}", aider_example)
     agents_text = agents_text.replace("{{AST_EXAMPLES}}", "\n".join(ast_example_parts))
 
-    ansible_text = core_ansible.read_text(encoding="utf-8")
+    ansible_text = _keep_parts(core_ansible.read_text(encoding="utf-8"), ast)
     ansible_text = ansible_text.replace("{{LANG_TITLE}}", lang_title)
     ansible_text = ansible_text.replace("{{DIRECT_TASKS}}", direct_tasks)
     ansible_text = ansible_text.replace("{{RESTRUCTURE_ROLE}}\n", restructure_role)
@@ -497,9 +519,9 @@ def _yaml_indented(text: str, spaces: int = 10) -> str:
     return "\n".join(f"{pad}{line}" if line else "" for line in text.rstrip("\n").splitlines())
 
 
-def _build_init_tasks(langs: list[str]) -> str:
+def _build_init_tasks(langs: list[str], ast: bool) -> str:
     """Build an Ansible playbook that wires AGENTS.md and docs/agents/ansible.md."""
-    agents_text, ansible_text = _render_init_docs(langs)
+    agents_text, ansible_text = _render_init_docs(langs, ast)
     cwd = Path.cwd()
     agents_dir = cwd / "docs" / "agents"
     dest_ansible = agents_dir / "ansible.md"
@@ -558,23 +580,27 @@ _VERIFY_SKIP_CMD = frozenset(
 _COPY_KEYS = ("copy", "ansible.builtin.copy")
 
 
-def _guard_task_for_verify(task: dict[object, object]) -> None:
-    """Disable assert and read-only command/shell tasks during --verify pass 2."""
+def _guard_task_for_verify(task: dict[object, object], batch: str) -> None:
+    """Disable assert and read-only command/shell tasks during --verify pass 2.
+
+    A read-only command runs again if a template in batch uses its result.
+    """
     for key in ("block", "rescue", "always"):
         nested = task.get(key)
         if isinstance(nested, list):
-            _guard_task_list_for_verify(nested)
+            _guard_task_list_for_verify(nested, batch)
     is_assert = any(key in task for key in _VERIFY_SKIP_ASSERT)
     is_readonly_cmd = (
-        any(key in task for key in _VERIFY_SKIP_CMD)
-        and task.get("changed_when") is False
-        and not task.get("register")
+        any(key in task for key in _VERIFY_SKIP_CMD) and task.get("changed_when") is False
     )
-    if is_assert or is_readonly_cmd:
+    name = task.get("register")
+    if is_assert or (is_readonly_cmd and not name):
         task["when"] = False
+    elif is_readonly_cmd and re.search(rf"\{{[{{%][^}}]*\b{re.escape(str(name))}\b", batch):
+        task.setdefault("check_mode", False)
 
 
-def _guard_task_list_for_verify(tasks: list[object]) -> None:
+def _guard_task_list_for_verify(tasks: list[object], batch: str) -> None:
     deleted: set[str] = set()
     for item in tasks:
         if not isinstance(item, dict):
@@ -587,7 +613,7 @@ def _guard_task_list_for_verify(tasks: list[object]) -> None:
     for item in tasks:
         if not isinstance(item, dict):
             continue
-        _guard_task_for_verify(item)
+        _guard_task_for_verify(item, batch)
         if not deleted:
             continue
         cp = item.get("copy") or item.get("ansible.builtin.copy")
@@ -601,6 +627,7 @@ def _skip_verify_tasks(ds: object) -> object:
     """In the --verify second pass, skip assert and read-only command/shell tasks."""
     if not isinstance(ds, list):
         return ds
+    batch = str(ds)
     if any(isinstance(item, dict) and "hosts" in item for item in ds):
         for item in ds:
             if not isinstance(item, dict):
@@ -608,10 +635,10 @@ def _skip_verify_tasks(ds: object) -> object:
             for key in ("tasks", "pre_tasks", "post_tasks", "handlers"):
                 nested = item.get(key)
                 if isinstance(nested, list):
-                    _guard_task_list_for_verify(nested)
-            _guard_task_for_verify(item)
+                    _guard_task_list_for_verify(nested, batch)
+            _guard_task_for_verify(item, batch)
         return ds
-    _guard_task_list_for_verify(ds)
+    _guard_task_list_for_verify(ds, batch)
     return ds
 
 
@@ -705,6 +732,8 @@ def _prepare_tasks(
             wrap_var is not None
             and isinstance(ae, dict)
             and isinstance(ae.get("blocks"), str)
+            # The role file has only '{{ blocks }}' here. Do not freeze that.
+            and "<<<<<<<" in ae["blocks"]
             and _needs_literal_copy(ae["blocks"], task_has_vars)
         ):
             ae["blocks"] = wrap_var(ae["blocks"])
@@ -751,6 +780,16 @@ def _prepare_tasks(
                     val = tvars.get(field)
                     if isinstance(val, str) and _needs_literal_pattern(val, task_has_vars):
                         tvars[field] = wrap_var(val)
+            if (
+                isinstance(inc, dict)
+                and inc.get("name") == "aider_edit"
+                and isinstance(tvars, dict)
+                and isinstance(tvars.get("blocks"), str)
+            ):
+                # The vars of the role itself are not a reason to read {{ }} in the code.
+                own = {"blocks", "validate", "autofix", "atomic"}
+                if _needs_literal_copy(tvars["blocks"], scope_has_vars or bool(set(tvars) - own)):
+                    tvars["blocks"] = wrap_var(tvars["blocks"])
 
         nested_vars = task_has_vars
         for bkey in ("block", "rescue", "always"):
@@ -879,6 +918,14 @@ def _parse_positive_int(raw: str, flag: str) -> int:
 _BLOCK_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
+def _no_block(ref: object, blocks: dict[str, str]) -> str:
+    """Say which names exist, and what to do next."""
+    if not blocks:
+        return f"aaah: no block @{ref}. Add <<< @{ref}"
+    names = ", ".join(f"@{name}" for name in blocks)
+    return f"aaah: no block @{ref}. Blocks: {names}. Correct the name, or add <<< @{ref}"
+
+
 def _resolve_at_keys(node: Any, blocks: dict[str, str]) -> None:
     if isinstance(node, list):
         for child in node:
@@ -893,11 +940,11 @@ def _resolve_at_keys(node: Any, blocks: dict[str, str]) -> None:
                 sys.exit(f"aaah: cannot set both {target} and {key}")
             raw_ref = node.pop(key)
             if not isinstance(raw_ref, str):
-                sys.exit(f"aaah: unknown block ref @{raw_ref}")
+                sys.exit(_no_block(raw_ref, blocks))
             ref = raw_ref[1:] if raw_ref.startswith("@") else raw_ref
             if ref not in blocks:
-                sys.exit(f"aaah: unknown block ref @{ref}")
-            node[target] = blocks[ref]
+                sys.exit(_no_block(ref, blocks))
+            node[target] = _Raw(blocks[ref])
         else:
             _resolve_at_keys(node[key], blocks)
 
@@ -961,6 +1008,115 @@ def _parse_jsonl_multiline(
     )
 
 
+_TASK_LISTS = ("block", "rescue", "always", "tasks", "pre_tasks", "post_tasks", "handlers")
+_CONDITIONS = ("when", "changed_when", "failed_when", "until")
+_CONDITION_ARGS = {"assert": "that", "debug": "var"}
+_CODE_ARGS = ("old_text", "new_text", "blocks", "pattern", "goal")
+
+
+class _Raw(str):
+    """The text of a raw block. It is never a template."""
+
+
+def _names_read(text: str) -> set[str]:
+    """Return the names that the `{{ }}` and `{% %}` parts of text read from outside."""
+    import jinja2
+    from jinja2 import nodes
+
+    try:
+        names = list(jinja2.Environment(autoescape=True).parse(text).find_all(nodes.Name))
+    except jinja2.TemplateSyntaxError:
+        return set()
+    return {n.name for n in names if n.ctx == "load"} - {n.name for n in names if n.ctx != "load"}
+
+
+def _own_names(task: dict[str, Any]) -> set[str]:
+    """Return the variables that only this task, or the tasks in this block, can read."""
+    names = set(task["vars"]) if isinstance(task.get("vars"), dict) else set()
+    if any(key == "loop" or key.startswith("with_") for key in task):
+        control = task.get("loop_control")
+        control = control if isinstance(control, dict) else {}
+        names |= {str(control.get("loop_var", "item")), "ansible_loop"}
+        names |= {str(control[key]) for key in ("index_var",) if key in control}
+    return names
+
+
+def _new_names(task: dict[str, Any]) -> set[str]:
+    """Return the variables that the next tasks can read."""
+    names = {task["register"]} if isinstance(task.get("register"), str) else set()
+    facts = task.get("set_fact") or task.get("ansible.builtin.set_fact")
+    return names | (set(facts) if isinstance(facts, dict) else set())
+
+
+class _JsonlStrings:
+    """Say which strings of JSONL tasks Ansible evaluates. The others stay literal.
+
+    It evaluates the conditions, and `{{ name }}` if name is a variable of the batch:
+    code that only looks like a template is not changed. Ansible 2.19 and later
+    evaluate only trusted strings. Older versions evaluate each string that is not
+    marked as unsafe.
+    """
+
+    def __init__(self) -> None:
+        from ansible.utils.unsafe_proxy import wrap_var  # type: ignore[import-untyped]
+
+        self.trust: Any = str
+        self.literal: Any = wrap_var
+        with contextlib.suppress(ImportError):
+            from ansible.template import trust_as_template  # type: ignore[import-untyped]
+
+            self.trust, self.literal = trust_as_template, str
+
+    def tasks(self, tasks: Any, names: set[str]) -> set[str]:
+        """Mark the strings of tasks. Return the variables that the tasks add."""
+        added: set[str] = set()
+        for task in tasks if isinstance(tasks, list) else ():
+            if not isinstance(task, dict):
+                continue
+            new = _new_names(task)
+            for key, value in task.items():
+                scope = names | added | _own_names(task)
+                if key in _TASK_LISTS:
+                    added |= self.tasks(value, scope)
+                elif key in _CONDITIONS:
+                    task[key] = self.condition(value)
+                else:
+                    task[key] = self.action(key, value, scope)
+            added |= new
+        return added
+
+    def condition(self, value: Any) -> Any:
+        if isinstance(value, list):
+            return [self.condition(item) for item in value]
+        return self.trust(value) if isinstance(value, str) else value
+
+    def action(self, key: str, value: Any, names: set[str]) -> Any:
+        if not isinstance(value, dict) or key == "vars":
+            return self.value(value, names)
+        arg = _CONDITION_ARGS.get(key.removeprefix("ansible.builtin."))
+        return {
+            k: self.condition(v) if k == arg else self.value(v, set() if k in _CODE_ARGS else names)
+            for k, v in value.items()
+        }
+
+    def value(self, value: Any, names: set[str]) -> Any:
+        if isinstance(value, dict):
+            return {key: self.value(item, names) for key, item in value.items()}
+        if isinstance(value, list):
+            return [self.value(item, names) for item in value]
+        if not isinstance(value, str):
+            return value
+        if (
+            names
+            and ("{{" in value or "{%" in value)
+            and not isinstance(value, _Raw)
+            and not _needs_literal_copy(value, True)
+            and _names_read(value) & names
+        ):
+            return self.trust(value)
+        return self.literal(str(value))
+
+
 def _parse_jsonl(source: str) -> list[dict[str, Any]]:
     """Parse newline-delimited JSON objects and optional <<< @name raw blocks."""
     items: list[dict[str, Any]] = []
@@ -1011,6 +1167,18 @@ def _parse_jsonl(source: str) -> list[dict[str, Any]]:
     return items
 
 
+def _jsonl_tasks(source: str, loader: Any, has_cli_vars: bool) -> list[dict[str, Any]]:
+    """Parse JSONL for Ansible. Its tasks can also read the `-e` variables."""
+    tasks = _parse_jsonl(source)
+    names: set[str] = set()
+    if has_cli_vars:
+        from ansible.utils.vars import load_extra_vars  # type: ignore[import-untyped]
+
+        names = set(load_extra_vars(loader))
+    _JsonlStrings().tasks(tasks, names)
+    return tasks
+
+
 def _state_paths() -> tuple[Path, Path]:
     from aaah.fast import state_dir
 
@@ -1028,6 +1196,13 @@ def _save_failed_run(source: str, meta_tmp: Path, *, verify: bool, extra_args: l
             meta.update(json.loads(meta_tmp.read_text(encoding="utf-8")))
     last_meta.write_text(json.dumps(meta), encoding="utf-8")
     ft = int(meta.get("failed_task") or 0)
+    if meta.get("failed_action") == "aider_edit":
+        # The error says what to send. Only add what the agent cannot see.
+        total = _count_jsonl_tasks(source)
+        if total > ft:
+            rest = f"t{ft + 1}" if total == ft + 1 else f"t{ft + 1} to t{total}"
+            print(f"> {rest} did not run; send them again too", file=sys.stderr)
+        return
     if ft > 0:
         print(
             f"> saved {last_file} (failed at t{ft}); fix {last_file} with aaah and run "
@@ -1039,6 +1214,15 @@ def _save_failed_run(source: str, meta_tmp: Path, *, verify: bool, extra_args: l
             f"> saved {last_file}; fix {last_file} with aaah and run 'aaah --retry'",
             file=sys.stderr,
         )
+
+
+def _count_jsonl_tasks(source: str) -> int:
+    lead = source.lstrip()
+    if not lead.startswith(("{", "<<< @")):
+        return 0
+    with contextlib.suppress(SystemExit, ValueError):
+        return len(_parse_jsonl(source))
+    return 0
 
 
 def _clear_failed_run() -> None:
@@ -1066,6 +1250,8 @@ def main(argv: list[str], *, stdin_bytes: bytes | None = None) -> None:
     import shutil
     import tempfile
     import types
+
+    from aaah.records import RUN_ID_ENV, end_run, new_run_id
 
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     early_rc = _dispatch_early(argv)
@@ -1120,8 +1306,7 @@ def main(argv: list[str], *, stdin_bytes: bytes | None = None) -> None:
 
         def from_file(self: Any, file_name: str, *args: Any, **kwargs: Any) -> Any:
             if use_jsonl and self.path_dwim(file_name) == virtual:
-                ds: Any = _parse_jsonl(source)
-                ds = as_playbook(ds)
+                ds: Any = as_playbook(_jsonl_tasks(source, self, has_cli_vars))
                 ds = _prepare_tasks(ds, start_from=start_from, has_cli_vars=has_cli_vars)
                 if os.environ.get("AP_FAIL_ON_CHANGE") == "1":
                     ds = _skip_verify_tasks(ds)
@@ -1248,11 +1433,10 @@ def main(argv: list[str], *, stdin_bytes: bytes | None = None) -> None:
             args.append(trigger)
             use_stdin = True
         elif opts["init_mode"]:
-            langs = _detect_langs(opts["init_lang"])
             with tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8", suffix=".yml", delete=False
             ) as tmp_f:
-                tmp_f.write(_build_init_tasks(langs))
+                tmp_f.write(_build_init_tasks(*_init_choice(opts["init_lang"])))
                 init_tmp = Path(tmp_f.name)
             _patch_file_loader(has_cli_vars=has_cli_vars)
             args.append(str(init_tmp))
@@ -1280,6 +1464,8 @@ def main(argv: list[str], *, stdin_bytes: bytes | None = None) -> None:
             meta_tmp = Path(mf.name)
         meta_tmp.unlink(missing_ok=True)
         os.environ["AAAH_META_FILE"] = str(meta_tmp)
+        # The check pass is a new process: it finds the records of this run by its ID.
+        os.environ[RUN_ID_ENV] = new_run_id()
 
         do_verify = verify and "--check" not in args and "-C" not in args
         rc = _run_cli(args, fork=do_verify)
@@ -1307,6 +1493,8 @@ def main(argv: list[str], *, stdin_bytes: bytes | None = None) -> None:
             _clear_failed_run()
     finally:
         os.environ.pop("AAAH_META_FILE", None)
+        if run_id := os.environ.pop(RUN_ID_ENV, None):
+            end_run(run_id)
         if meta_tmp is not None:
             meta_tmp.unlink(missing_ok=True)
         if init_tmp is not None:

@@ -6,7 +6,7 @@ default:
 
 # type-check aaah and tests with ty
 check:
-    ty check --error-on-warning aaah/cli.py aaah/fast.py aaah/__init__.py tests
+    ty check --error-on-warning aaah/cli.py aaah/fast.py aaah/records.py aaah/match.py aaah/aider.py aaah/__init__.py tests
 
 # lint Python source with ruff
 lint:

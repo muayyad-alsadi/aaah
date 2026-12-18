@@ -8,11 +8,19 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {python: "3.10", ansible: "ansible-core==2.16.*"}
+          - {python: "3.12", ansible: "ansible-core==2.18.*"}
+          - {python: "3.12", ansible: "ansible-core==2.19.*"}
+          - {python: "3.13", ansible: "ansible-core"}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
@@ -22,12 +30,12 @@ jobs:
       - name: Install dependencies
         run: |
           python3 -m pip install --upgrade pip
-          python3 -m pip install -e '.[dev]'
+          python3 -m pip install -e '.[dev]' '${{ matrix.ansible }}'
           npm install -g typescript
       - name: Lint and type check
         run: |
           ruff check .
-          ty check --error-on-warning aaah/cli.py aaah/fast.py aaah/__init__.py tests
+          ty check --error-on-warning aaah/cli.py aaah/fast.py aaah/records.py aaah/match.py aaah/aider.py aaah/__init__.py tests
       - name: Role and CLI unit tests
         run: |
           for t in tests/test_*.py aaah/roles/*/tests/test_*.py; do python3 "$t"; done

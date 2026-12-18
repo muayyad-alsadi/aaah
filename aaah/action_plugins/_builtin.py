@@ -14,6 +14,9 @@ from types import ModuleType
 
 import ansible.plugins.action as _action_pkg
 
+# In a loop, Ansible gives the full name from the second item on.
+LOCAL_CONNECTIONS = ("local", "ansible.builtin.local")
+
 
 def load_builtin_action(name: str) -> ModuleType:
     """Return Ansible's stock action plugin module ``name`` (for example ``copy``)."""

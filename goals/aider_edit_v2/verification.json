@@ -1,0 +1,58 @@
+{
+  "version": "sila/verification/v2",
+  "goal_slug": "aider_edit_v2",
+  "level": "L1",
+  "outcome": "passed",
+  "method": "evidence",
+  "spec_hash": "0132915f3550084f9136410e89ba3a05f6d625e2e02be14cff3ac43fb60de4bb",
+  "subject": {
+    "algorithm": "sha256",
+    "hash": "b5a9ac5da81caf32cd7d80d2f1a76fc9cd8d0af808696388839c45535d13411a",
+    "paths": [
+      {
+        "path": "go.mod",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "go.sum",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "go.work",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "go.work.sum",
+        "kind": "missing",
+        "hash": ""
+      },
+      {
+        "path": "goals/aider_edit_v2/facts.md",
+        "kind": "file",
+        "hash": "340dbcd8aed14a50ce64f57762eb54d6c602339a8f1dcc478e1a31381eb3680e"
+      },
+      {
+        "path": "goals/aider_edit_v2/goal.md",
+        "kind": "file",
+        "hash": "39cbd64f3ef8b134130773f2664fb9b69ae54fb2cb36913eac0ee5ac0f7e0fb3"
+      },
+      {
+        "path": "goals/aider_edit_v2/plan.md",
+        "kind": "file",
+        "hash": "5c25644a6c95cdc26e7712e8dd110a6b3d04010b9b7cb97bdca25ea71163299e"
+      }
+    ]
+  },
+  "environment": {
+    "go_version": "go1.27.4",
+    "os": "linux",
+    "arch": "amd64",
+    "sila_version": "v1.2.2",
+    "bwrap": "bubblewrap 0.13.1"
+  },
+  "previous": "5159e30cfe994fbd7cf8853737e625d42179f46337c8a54f5834f058e8f7e76f",
+  "verified_at": "2026-12-19T04:11:36Z"
+}

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from rope.base.project import Project
+from rope.base.resources import Resource
 from rope.refactor.restructure import Restructure
 
 
@@ -32,6 +33,20 @@ def _rel_path(root: Path, raw_path: str) -> str:
         return full.relative_to(root).as_posix()
     except ValueError as exc:
         raise RestructureError(f"{raw_path!r} is outside root {root}") from exc
+
+
+def _python_files(project: Project, root: Path, paths: list[str]) -> list[Resource]:
+    """Return the files in paths. A folder gives each Python file below it."""
+    found: list[Resource] = []
+    for path in paths:
+        full = root / path
+        if full.is_dir():
+            found += [f for f in project.get_python_files() if full.resolve() in Path(f.real_path).parents]
+        elif full.is_file():
+            found.append(project.get_file(_rel_path(root, path)))
+        else:
+            raise RestructureError(f"{path}: not found. Correct `paths`")
+    return list(dict.fromkeys(found))
 
 
 def run(req: dict[str, Any]) -> dict[str, Any]:
@@ -67,7 +82,7 @@ def run(req: dict[str, Any]) -> dict[str, Any]:
     try:
         resources = None
         if paths:
-            resources = [project.get_file(_rel_path(root, p)) for p in paths]
+            resources = _python_files(project, root, paths)
         restructuring = Restructure(
             project,
             pattern,

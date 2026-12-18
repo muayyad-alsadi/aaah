@@ -11,8 +11,9 @@ from typing import Any
 
 from ansible.module_utils.parsing.convert_bool import boolean
 
-from aaah.action_plugins._builtin import load_builtin_action
-from aaah.fast import FastEditError, format_diff, record_undo, validate_and_write
+from aaah.action_plugins._builtin import LOCAL_CONNECTIONS, load_builtin_action
+from aaah.fast import FastEditError, format_diff, validate_and_write
+from aaah.records import FileWrite, TaskRecords
 
 BuiltinCopyAction = load_builtin_action("copy").ActionModule
 
@@ -58,7 +59,7 @@ class ActionModule(BuiltinCopyAction):
             task_vars = {}
         args = self._task.args or {}
         if (
-            self._play_context.connection != "local"
+            self._play_context.connection not in LOCAL_CONNECTIONS
             or self._task.async_val
             or "dest" not in args
             or not set(args).issubset(_FAST_KEYS)
@@ -106,16 +107,17 @@ class ActionModule(BuiltinCopyAction):
                     data,
                     validate=args.get("validate"),
                     raw_path=dest,
-                    apply=(not check_mode),
+                    apply=False,
                 )
             except FastEditError as exc:
                 return {"failed": True, "msg": str(exc)}
 
         if not check_mode:
+            if content_changed:
+                write = FileWrite(dest_path.resolve(), old_bytes, final_data)
+                TaskRecords(check=False).commit([write])
             if mode_changed and mode_int is not None:
                 dest_path.chmod(mode_int)
-            if content_changed:
-                record_undo([(dest_path, old_bytes)])
 
         out: dict[str, Any] = {"changed": True, "dest": str(dest_path)}
         if show_diff and content_changed:

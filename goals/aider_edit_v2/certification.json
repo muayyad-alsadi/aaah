@@ -1,0 +1,27 @@
+{
+  "goal_slug": "aider_edit_v2",
+  "certified_at": "2026-12-19T04:11:36.414585947Z",
+  "certified_by": "agent",
+  "evidence_file": "goals/aider_edit_v2/evidence.md",
+  "note": "certified from review document: evidence.md",
+  "verified": true,
+  "facts_passed": 1,
+  "facts_total": 1,
+  "evidence_kind": "review_document",
+  "commit_sha": "pending",
+  "memory_diagnostics": [
+    "memory protocol not required for legacy goals (missing '- **Memory Protocol**: required' in goals/aider_edit_v2/goal.md)"
+  ],
+  "memory": {
+    "required": false,
+    "status": "legacy_skipped",
+    "prime": false,
+    "recall": false,
+    "writes": false,
+    "facts": false,
+    "handoff": false,
+    "diagnostics": [
+      "memory protocol not required for legacy goals (missing '- **Memory Protocol**: required' in goals/aider_edit_v2/goal.md)"
+    ]
+  }
+}

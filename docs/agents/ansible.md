@@ -1,6 +1,6 @@
 # `aaah` Reference (Python, Go, JS/TS)
 
-`aaah` runs idempotent Ansible task lists for file creates, edits, refactors,
+`aaah` runs idempotent Ansible task lists for file creates, edits, moves,
 and deletes (`pip3 install aaah`). Bundled roles and their vars are listed
 below. Do not run `aaah --roles`.
 
@@ -18,22 +18,30 @@ below. Do not run `aaah --roles`.
   to opt out).
 - **Token-minimal output:** clean runs print one line (`changed N, ok N, skipped 0, failed 0`).
 - **Auto-validation & auto-mkdir:** `copy` creates missing parent directories
-  and keeps literal `{{ }}` / `${{ }}` untouched unless Ansible vars are in
-  scope. Both `copy` and `text_replace` validate `.py`, `.go`, `.js`, `.ts`,
+  and keeps `{{ }}` / `${{ }}` literal (see "Variables" below).
+  Both `copy` and `text_replace` validate `.py`, `.go`, `.js`, `.ts`,
   `.tsx`, `.jsx`, `.json`, `.yml`, `.xml`, `.svg`, and `.ini` before atomic
   write (`validate: false` to opt out).
-- **External state & recovery:** failed stdin batches and `text_replace`/`copy`
-  undo snapshots stay outside the repo (`aaah --retry [--from-failed]`,
-  `aaah undo [--list]`).
+- **External state & recovery:** failed stdin batches and the undo record of each
+  run (`aider_edit`, `text_replace`, `copy`, `ast_refactor`, `ast_restructure`)
+  stay outside the repo (`aaah --retry [--from-failed]`, `aaah undo [--list]`).
 
 ## Bundled Roles
 
 - `aider_edit`: full-line Aider `SEARCH/REPLACE` blocks (file path above each block).
+  `...name` skips and captures lines, or the rest of a line. A skip ends at the
+  first match of the next line; `path:START-END` gives another place. The file is
+  text: `aaah` does not look at functions or indentation. List the chunks of a
+  file from head to tail, and do not let two chunks share a line. Each chunk is
+  matched with the file before the task, so line numbers from one read fit all
+  chunks. `aaah` applies them from tail to head. Matches are counted between the
+  chunk above and the chunk below, so equal text elsewhere is not an error.
   Vars: `blocks`, `validate`?, `autofix`?, `atomic`?.
 - `text_replace`: literal substring byte-for-byte edits.
   Vars: `edits`, `validate`?, `autofix`?, `atomic`?, `replace_all`?.
 - `ast_refactor`: project-wide AST refactor (language detected from `path`;
-  `op: move` auto-creates missing target files/folders).
+  `op: move` auto-creates missing target files/folders, and in Python takes along
+  the private names that only the moved code uses).
   Vars: `op`, `path`, `symbol`?, `to`?, `lines`?, `params`?, `docs`?, `expr`?, `root`?.
 - `ast_restructure`: project-wide AST pattern rewrite (Python `rope`, Go `gofmt -r` / `rf`).
   Vars: `pattern`?, `goal`?, `paths`?, `args`?, `imports`?, `script`?, `root`?.
@@ -102,8 +110,18 @@ aaah <<'JSONL'
 JSONL
 ```
 
-### Literal braces with Ansible variables
+### Variables, conditions, and literal braces
 
-In JSONL, `{{ }}` inside a JSON string stays literal; no `!unsafe` is needed.
-Wrap literal `{{ }}` in `{% raw %}...{% endraw %}` only when `-e` or task
-`vars` are in scope.
+In JSONL, `{{ name }}` is filled in if `name` comes from `loop`, `vars`,
+`register`, `set_fact`, or `-e`. These stay literal: each other `{{ }}`,
+`${{ }}`, raw blocks, and the code arguments `old_text`, `new_text`, `blocks`,
+`pattern`, and `goal`. To write a `{{ name }}` of a variable, use a raw block.
+
+Conditions (`when`, `changed_when`, `failed_when`, `until`, and `that` of
+`assert`) have no braces: `"when": "ed.changed"`.
+
+```bash
+aaah <<'JSONL'
+{"copy": {"dest": "conf/{{ item }}.ini", "content": "name = {{ item }}\n"}, "loop": ["dev", "prod"]}
+JSONL
+```

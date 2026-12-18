@@ -36,6 +36,7 @@ import os  # noqa: E402
 import pickle  # noqa: E402
 import sys  # noqa: E402
 import tempfile  # noqa: E402
+import types  # noqa: E402
 
 
 class ParseCache:
@@ -229,7 +230,7 @@ def skip_host_probes():
     import ctypes.util
     import uuid
     if uuid._node is None:
-        uuid._node = int.from_bytes(os.urandom(6)) | (1 << 40)
+        uuid._node = int.from_bytes(os.urandom(6), 'big') | (1 << 40)
     if not hasattr(os, 'confstr'):
         return
     try:
@@ -250,7 +251,10 @@ if CACHE:
     cache_early(CACHE)
 
 # the Ansible names for ap.py: imported after the patches above
-from ansible._internal._errors import _error_utils  # noqa: E402
+try:
+    from ansible._internal._errors import _error_utils
+except ImportError:  # ansible-core 2.18 and older
+    _error_utils = types.SimpleNamespace()
 from ansible.cli.playbook import PlaybookCLI  # noqa: E402
 from ansible.parsing.dataloader import DataLoader  # noqa: E402
 from ansible.playbook import Playbook  # noqa: E402
