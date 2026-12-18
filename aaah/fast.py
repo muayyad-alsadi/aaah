@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import configparser
+import contextlib
 import difflib
 import hashlib
 import json
@@ -470,7 +471,12 @@ def _undo_dir(cwd: Path | None = None) -> Path:
     return state_dir(cwd) / "undo"
 
 
-def record_undo(snapshots: list[tuple[Path, bytes | None]], *, cwd: Path | None = None) -> None:
+def record_undo(
+    snapshots: list[tuple[Path, bytes | None]],
+    *,
+    cwd: Path | None = None,
+    edits: dict[Path, AppliedEdits] | None = None,
+) -> None:
     """Save pre-edit snapshots to external undo storage (bounded to MAX_UNDO_OPS)."""
     if not snapshots or os.environ.get("AAAH_NO_UNDO") == "1":
         return
@@ -483,6 +489,7 @@ def record_undo(snapshots: list[tuple[Path, bytes | None]], *, cwd: Path | None 
                 "path": str(path.resolve()),
                 "existed": old_bytes is not None,
                 "data": base64.b64encode(old_bytes).decode("ascii") if old_bytes is not None else "",
+                "edits": sorted(edits[path].new_keys) if edits and path in edits else [],
             }
         )
     stamp = f"{int(time.time() * 1_000_000):016d}-{os.getpid()}.json"
@@ -526,36 +533,70 @@ def apply_undo(*, cwd: Path | None = None) -> list[str]:
     return restored
 
 
-def _text_was_removed(raw_path: str, original: bytes, old: bytes, *, loose: bool) -> bool:
-    """Return True when old is in the file before this batch or in its undo history.
+class AppliedEdits:
+    """Records of the exact edits made on one file, kept with its undo entries.
 
-    This separates a delete that is already done from a delete with a typo.
-    With loose=True, compare lines with indentation stripped.
+    A record separates an edit that is already done from an edit with a typo
+    or stale text. In the check pass, every edit counts as recorded, because
+    the apply pass has proved it.
     """
-    target = str(Path(raw_path).resolve())
-    past = [original]
-    udir = _undo_dir()
-    for snap in sorted(udir.glob("*.json"), reverse=True) if udir.is_dir() else []:
-        try:
-            files = json.loads(snap.read_text(encoding="utf-8")).get("files", [])
-        except (OSError, json.JSONDecodeError):
-            continue
-        past.extend(
-            base64.b64decode(item["data"])
-            for item in files
-            if item.get("path") == target and item.get("existed")
-        )
-    want = old.replace(b"\r\n", b"\n")
-    for data in past:
-        text = data.replace(b"\r\n", b"\n")
-        if not loose:
-            if want in text or (want.endswith(b"\n") and text.endswith(want[:-1])):
-                return True
-            continue
-        lines = want.decode("utf-8", "replace").splitlines(keepends=True)
-        if _stripped_hit(text.decode("utf-8", "replace"), lines) is not None:
+
+    def __init__(self, path: Path, *, check: bool) -> None:
+        self.path = path
+        self.check = check
+        self.new_keys: set[str] = set()
+        self._saved: set[str] | None = None
+
+    @staticmethod
+    def _key(old: bytes, new: bytes) -> str:
+        pair = [part.replace(b"\r\n", b"\n") for part in (old, new)]
+        return hashlib.sha256(b"%d:%b%b" % (len(pair[0]), *pair)).hexdigest()
+
+    def add(self, old: bytes, new: bytes) -> None:
+        self.new_keys.add(self._key(old, new))
+
+    def has(self, old: bytes, new: bytes) -> bool:
+        if self.check:
             return True
-    return False
+        key = self._key(old, new)
+        if self._saved is None:
+            self._saved = self._load()
+        return key in self.new_keys or key in self._saved
+
+    def _load(self) -> set[str]:
+        keys: set[str] = set()
+        udir = _undo_dir()
+        for snap in udir.glob("*.json") if udir.is_dir() else []:
+            try:
+                files = json.loads(snap.read_text(encoding="utf-8")).get("files", [])
+            except (OSError, json.JSONDecodeError):
+                continue
+            for item in files:
+                if item.get("path") == str(self.path):
+                    keys.update(item.get("edits", []))
+        return keys
+
+
+def _edit_is_done(text: bytes, old: bytes, new: bytes, *, recorded: bool) -> bool:
+    """Return True when text already has the result of the edit old -> new.
+
+    When new contains old, the text itself is the proof: each old is inside a
+    new. Otherwise a missing old can be a typo, so the edit must be recorded.
+    """
+    if old in new:
+        return new in text and old not in text.replace(new, b"\0")
+    return old not in text and new in text and recorded
+
+
+def _indent_shifted_edit_is_done(
+    text_str: str, old_str: str, new_str: str, *, recorded: bool
+) -> bool:
+    """Do the _edit_is_done check with indentation stripped, like the repair."""
+    new_lines = new_str.splitlines(keepends=True)
+    if _stripped_hit(text_str, new_lines) is None:
+        return recorded and not new_lines
+    old_core = "".join(ln.lstrip(" \t") for ln in old_str.splitlines(keepends=True))
+    return recorded or old_core in "".join(ln.lstrip(" \t") for ln in new_lines)
 
 
 def _load_edit_bytes(
@@ -617,8 +658,7 @@ def _apply_one(
     new: bytes,
     label: str,
     *,
-    original: bytes,
-    check: bool = False,
+    applied: AppliedEdits,
     replace_all: bool = False,
 ) -> tuple[bytes, bool]:
     if old == new:
@@ -632,8 +672,7 @@ def _apply_one(
             old,
             new,
             label,
-            original=original,
-            check=check,
+            applied=applied,
             replace_all=replace_all,
         )
         if not changed:
@@ -643,42 +682,31 @@ def _apply_one(
     if old.endswith(b"\n") and old not in text and not text.endswith(b"\n"):
         old_eof = old[:-1]
         new_eof = new[:-1] if new.endswith(b"\n") else new
+        if new_eof and text.endswith(new_eof):
+            recorded = old_eof not in new_eof and applied.has(old, new)
+            if _edit_is_done(text, old_eof, new_eof, recorded=recorded):
+                return text, False
         if old_eof and text.endswith(old_eof) and text.count(old_eof) == 1:
             return text[: -len(old_eof)] + new_eof, True
-        if new_eof and text.endswith(new_eof) and old_eof not in text:
-            return text, False
     cand_old, cand_new = old, new
     if old not in text:
         pair = _unescape_pair(old, new)
         if pair is not None and pair[0] in text:
             cand_old, cand_new = pair
-    if cand_new:
-        done = (
-            (cand_new in text)
-            if (cand_old in cand_new)
-            else (cand_old not in text and cand_new in text)
-        )
-    else:
-        # A missing text is not proof of a finished delete: it can be a typo.
-        # The check pass accepts it, because the apply pass has proved it.
-        done = cand_old not in text and (
-            check or _text_was_removed(raw_path, original, cand_old, loose=False)
-        )
+    recorded = cand_old not in text and applied.has(old, new)
+    done = _edit_is_done(text, cand_old, cand_new, recorded=recorded)
     if not done and old not in text:
         pair = _unescape_pair(old, new)
         if pair is not None:
-            o2, n2 = pair
-            done = (n2 in text) if (o2 in n2) else (o2 not in text and n2 in text)
+            done = _edit_is_done(text, *pair, recorded=recorded)
     if not done and cand_old not in text:
-        # An indent-repaired edit is done when its shifted form is in the
-        # file. Compare with indentation stripped, exactly like repair.
-        try:
-            text_str = text.decode("utf-8")
-            new_str = cand_new.decode("utf-8")
-        except UnicodeDecodeError:
-            pass
-        else:
-            done = _stripped_hit(text_str, new_str.splitlines(keepends=True)) is not None
+        with contextlib.suppress(UnicodeDecodeError):
+            done = _indent_shifted_edit_is_done(
+                text.decode("utf-8"),
+                cand_old.decode("utf-8"),
+                cand_new.decode("utf-8"),
+                recorded=recorded,
+            )
     if done:
         return text, False
     count = text.count(cand_old)
@@ -696,19 +724,24 @@ def _apply_one(
                 if repair is not None:
                     actual, shifted = repair
                     return text_str.replace(actual, shifted).encode("utf-8"), True
-                if not cand_new and _text_was_removed(
-                    raw_path, original, cand_old, loose=True
-                ):
-                    return text, False
                 hint = _indent_hint(text_str, old_str) or _closest_window_hint(
                     text_str, old_str
                 )
+                if cand_new and cand_new in text:
+                    hint += (
+                        "\n(the new text is already in the file; "
+                        "if this edit is done, remove it from the batch)"
+                    )
         elif count > 1:
             hint = " (or set replace_all: true)"
         raise FastEditError(
             f"{raw_path}: the old text ({label}) is there {count} times; "
             f"it must be there once{hint}"
         )
+    if cand_old in cand_new and cand_new in text:
+        # Do not expand the places that already have the new text.
+        parts = text.split(cand_new)
+        return cand_new.join(p.replace(cand_old, cand_new) for p in parts), True
     return text.replace(cand_old, cand_new), True
 
 
@@ -745,6 +778,7 @@ def run_text_replace_batch(
         by_file[resolved].append((idx, raw_path, old, new, label, edit_val, edit_all))
 
     changed_edits = 0
+    applied: dict[Path, AppliedEdits] = {}
     committed_files: list[str] = []
     diffs: list[str] = []
     snapshots: list[tuple[Path, bytes | None]] = []
@@ -753,6 +787,7 @@ def run_text_replace_batch(
 
     for path in order:
         file_edits = by_file[path]
+        applied[path] = AppliedEdits(path, check=(mode == "check"))
         raw_name = file_edits[0][1]
         original = path.read_bytes()
         buf = original
@@ -770,8 +805,7 @@ def run_text_replace_batch(
                         old,
                         new,
                         label,
-                        original=original,
-                        check=(mode == "check"),
+                        applied=applied[path],
                         replace_all=edit_all,
                     )
                 except FastEditError as exc:
@@ -782,6 +816,7 @@ def run_text_replace_batch(
                     raise FastEditError(msg) from exc
                 if did:
                     file_changed += 1
+                    applied[path].add(old, new)
         except FastEditError as exc:
             if committed_files and not atomic:
                 done_list = ", ".join(committed_files)
@@ -854,7 +889,7 @@ def run_text_replace_batch(
                     diffs.append(d)
 
     if mode == "apply" and snapshots:
-        record_undo(snapshots)
+        record_undo(snapshots, edits=applied)
     return {
         "changed": changed_edits,
         "files": committed_files,
@@ -980,7 +1015,7 @@ def _apply_aider_file_blocks(
     original: bytes | None,
     file_items: list[tuple[int, str, bytes, bytes]],
     *,
-    check: bool = False,
+    applied: AppliedEdits,
     collect_all: bool = False,
 ) -> tuple[bytes | None, int, list[str]]:
     buf = original
@@ -1018,8 +1053,7 @@ def _apply_aider_file_blocks(
                 old_b,
                 new_b,
                 f"block #{idx}",
-                original=original or b"",
-                check=check,
+                applied=applied,
             )
         except FastEditError as exc:
             hint = _midline_substring_hint(buf, old_b)
@@ -1030,6 +1064,7 @@ def _apply_aider_file_blocks(
             raise FastEditError(msg) from exc
         if did:
             file_changed += 1
+            applied.add(old_b, new_b)
     return buf, file_changed, errors
 
 
@@ -1060,6 +1095,7 @@ def run_aider_edit_batch(
         )
 
     changed_blocks = 0
+    applied: dict[Path, AppliedEdits] = {}
     committed_files: list[str] = []
     diffs: list[str] = []
     snapshots: list[tuple[Path, bytes | None]] = []
@@ -1068,6 +1104,7 @@ def run_aider_edit_batch(
 
     for path in order:
         file_items = by_file[path]
+        applied[path] = AppliedEdits(path, check=(mode == "check"))
         raw_name = file_items[0][1]
         existed = path.exists()
         if existed and not path.is_file():
@@ -1079,7 +1116,7 @@ def run_aider_edit_batch(
         original: bytes | None = path.read_bytes() if existed else None
         try:
             buf, file_changed, file_errors = _apply_aider_file_blocks(
-                original, file_items, check=(mode == "check"), collect_all=atomic
+                original, file_items, applied=applied[path], collect_all=atomic
             )
         except FastEditError as exc:
             if committed_files and not atomic:
@@ -1156,7 +1193,7 @@ def run_aider_edit_batch(
                     diffs.append(d)
 
     if mode == "apply" and snapshots:
-        record_undo(snapshots)
+        record_undo(snapshots, edits=applied)
     return {
         "changed": changed_blocks,
         "files": committed_files,

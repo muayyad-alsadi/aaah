@@ -57,9 +57,10 @@ harmless whitespace differences while staying strict on ambiguity:
   file's EOF style.
 - **Uniform indentation shifts:** `_repair_indent` fixes uniform tab/space or
   indent-level drift when stripped lines match uniquely.
-- **Deletes with a typo:** When the text to delete is missing, the edit fails
-  loudly. It passes as already done only when the undo history shows that the
-  text was in the file, or in the `--check` pass.
+- **`SEARCH` text with a typo or stale lines:** When the old text is missing,
+  the edit fails loudly, even if the new text is already somewhere in the file.
+  It passes as already done only when the undo history has a record of the same
+  edit, or in the `--check` pass.
 - **Moves inside one file:** The result is `changed 0` when the final bytes
   equal the original bytes, so a finished move passes the `--check` pass.
 - **Balanced conflict markers:** `aider_edit` rejects unbalanced `<<<<<<<`,
@@ -82,7 +83,7 @@ indented YAML block trap (`|2` / `!unsafe`) and giant escaped JSON strings:
 
 ## 6. Field Traps from Multi-Agent Compiler Runs (`py2apk` Audit)
 
-Raw session telemetry is in [`py2apk.jsonl`](../py2apk.jsonl) (25 lines: 1
+Raw session telemetry is in `py2apk.jsonl` (not in this repo; 25 lines: 1
 session summary + 24 `aaah` invocations).
 
 ### Context

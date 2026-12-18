@@ -809,6 +809,58 @@ class TestDeleteAndMove(unittest.TestCase):
         self.assertEqual(run_aider_edit_batch(good)["changed"], 2)
         self.assertEqual(run_aider_edit_batch(good)["changed"], 0)
 
+    def _replace(self, path: Path, old: str, new: str, **extra: object) -> int:
+        edit = {"path": str(path), "old_text": old, "new_text": new, **extra}
+        return run_text_replace_batch([edit])["changed"]
+
+    def test_typo_fails_when_new_text_is_elsewhere(self) -> None:
+        from aaah.fast import run_aider_edit_batch
+
+        for name, text in (("lf", "a = 1\nreturn x\n"), ("eof", "a = 1\nreturn x"), ("indent", "a = 1\n  return x\n")):
+            with self.subTest(name):
+                path = self._file(f"{name}.txt", text)
+                with self.assertRaisesRegex(FastEditError, "there 0 times"):
+                    run_aider_edit_batch(self._block(path, "a = 9\n", "return x\n"))
+                with self.assertRaisesRegex(FastEditError, "there 0 times"):
+                    self._replace(path, "a = 9\n", "return x\n")
+                self.assertEqual(path.read_text(encoding="utf-8"), text)
+
+    def test_finished_replace_is_a_no_op_until_undo(self) -> None:
+        from aaah.fast import apply_undo
+
+        path = self._file("a.txt", "a = 1\nreturn x\n")
+        self.assertEqual(self._replace(path, "a = 1\n", "return x\n"), 1)
+        self.assertEqual(self._replace(path, "a = 1\n", "return x\n"), 0)
+        apply_undo()
+        self.assertEqual(self._replace(path, "a = 1\n", "return x\n"), 1)
+
+    def test_stale_text_is_not_a_finished_edit(self) -> None:
+        from aaah.fast import run_aider_edit_batch
+
+        path = self._file("a.txt", "a\nb\nc\n")
+        self.assertEqual(self._replace(path, "b\n", "B\n"), 1)
+        with self.assertRaises(FastEditError):
+            self._replace(path, "a\nb\nc\n", "")
+        # The same must hold for two blocks that overlap in one batch.
+        path = self._file("b.txt", "a\nb\nc\n")
+        with self.assertRaises(FastEditError):
+            run_aider_edit_batch(self._block(path, "b\n", "B\n") + self._block(path, "a\nb\nc\n", ""))
+        self.assertEqual(path.read_text(encoding="utf-8"), "a\nb\nc\n")
+
+    def test_expanding_edit_with_new_text_elsewhere(self) -> None:
+        path = self._file("a.txt", "foo\nfoobar\n")
+        with self.assertRaisesRegex(FastEditError, "there 2 times"):
+            self._replace(path, "foo", "foobar")
+        self.assertEqual(self._replace(path, "foo", "foobar", replace_all=True), 1)
+        self.assertEqual(path.read_text(encoding="utf-8"), "foobar\nfoobar\n")
+        self.assertEqual(self._replace(path, "foo", "foobar", replace_all=True), 0)
+
+    def test_insert_before_last_line_without_eol_is_idempotent(self) -> None:
+        path = self._file("a.txt", "b")
+        self.assertEqual(self._replace(path, "b\n", "a\nb\n"), 1)
+        self.assertEqual(self._replace(path, "b\n", "a\nb\n"), 0)
+        self.assertEqual(path.read_text(encoding="utf-8"), "a\nb")
+
     def test_same_file_move_is_idempotent(self) -> None:
         from aaah.fast import list_undo, run_aider_edit_batch
 
