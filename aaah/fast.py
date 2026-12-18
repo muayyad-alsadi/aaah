@@ -526,6 +526,38 @@ def apply_undo(*, cwd: Path | None = None) -> list[str]:
     return restored
 
 
+def _text_was_removed(raw_path: str, original: bytes, old: bytes, *, loose: bool) -> bool:
+    """Return True when old is in the file before this batch or in its undo history.
+
+    This separates a delete that is already done from a delete with a typo.
+    With loose=True, compare lines with indentation stripped.
+    """
+    target = str(Path(raw_path).resolve())
+    past = [original]
+    udir = _undo_dir()
+    for snap in sorted(udir.glob("*.json"), reverse=True) if udir.is_dir() else []:
+        try:
+            files = json.loads(snap.read_text(encoding="utf-8")).get("files", [])
+        except (OSError, json.JSONDecodeError):
+            continue
+        past.extend(
+            base64.b64decode(item["data"])
+            for item in files
+            if item.get("path") == target and item.get("existed")
+        )
+    want = old.replace(b"\r\n", b"\n")
+    for data in past:
+        text = data.replace(b"\r\n", b"\n")
+        if not loose:
+            if want in text or (want.endswith(b"\n") and text.endswith(want[:-1])):
+                return True
+            continue
+        lines = want.decode("utf-8", "replace").splitlines(keepends=True)
+        if _stripped_hit(text.decode("utf-8", "replace"), lines) is not None:
+            return True
+    return False
+
+
 def _load_edit_bytes(
     edit: dict[str, Any],
     default_path: str | None = None,
@@ -585,6 +617,8 @@ def _apply_one(
     new: bytes,
     label: str,
     *,
+    original: bytes,
+    check: bool = False,
     replace_all: bool = False,
 ) -> tuple[bytes, bool]:
     if old == new:
@@ -593,7 +627,14 @@ def _apply_one(
     if b"\r\n" in text and b"\r\n" not in old and b"\r\n" not in new:
         lf_text = text.replace(b"\r\n", b"\n")
         out_lf, changed = _apply_one(
-            raw_path, lf_text, old, new, label, replace_all=replace_all
+            raw_path,
+            lf_text,
+            old,
+            new,
+            label,
+            original=original,
+            check=check,
+            replace_all=replace_all,
         )
         if not changed:
             return text, False
@@ -605,8 +646,6 @@ def _apply_one(
         if old_eof and text.endswith(old_eof) and text.count(old_eof) == 1:
             return text[: -len(old_eof)] + new_eof, True
         if new_eof and text.endswith(new_eof) and old_eof not in text:
-            return text, False
-        if not new_eof and old_eof not in text:
             return text, False
     cand_old, cand_new = old, new
     if old not in text:
@@ -620,7 +659,11 @@ def _apply_one(
             else (cand_old not in text and cand_new in text)
         )
     else:
-        done = cand_old not in text
+        # A missing text is not proof of a finished delete: it can be a typo.
+        # The check pass accepts it, because the apply pass has proved it.
+        done = cand_old not in text and (
+            check or _text_was_removed(raw_path, original, cand_old, loose=False)
+        )
     if not done and old not in text:
         pair = _unescape_pair(old, new)
         if pair is not None:
@@ -653,6 +696,10 @@ def _apply_one(
                 if repair is not None:
                     actual, shifted = repair
                     return text_str.replace(actual, shifted).encode("utf-8"), True
+                if not cand_new and _text_was_removed(
+                    raw_path, original, cand_old, loose=True
+                ):
+                    return text, False
                 hint = _indent_hint(text_str, old_str) or _closest_window_hint(
                     text_str, old_str
                 )
@@ -701,7 +748,7 @@ def run_text_replace_batch(
     committed_files: list[str] = []
     diffs: list[str] = []
     snapshots: list[tuple[Path, bytes | None]] = []
-    staged: list[tuple[Path, str, bytes, bytes, str | bool | None]] = []
+    staged: list[tuple[Path, str, bytes, bytes, str | bool | None, int]] = []
     all_errors: list[str] = []
 
     for path in order:
@@ -718,7 +765,14 @@ def run_text_replace_batch(
                     file_val = edit_val
                 try:
                     buf, did = _apply_one(
-                        rpath, buf, old, new, label, replace_all=edit_all
+                        rpath,
+                        buf,
+                        old,
+                        new,
+                        label,
+                        original=original,
+                        check=(mode == "check"),
+                        replace_all=edit_all,
                     )
                 except FastEditError as exc:
                     msg = f"edit #{idx}: {exc}"
@@ -739,11 +793,11 @@ def run_text_replace_batch(
             all_errors.extend(file_errors)
             continue
 
-        if file_changed == 0:
+        # Edits that cancel out (a move that is already done) change nothing.
+        if file_changed == 0 or buf == original:
             continue
-        changed_edits += file_changed
         if atomic:
-            staged.append((path, raw_name, original, buf, file_val))
+            staged.append((path, raw_name, original, buf, file_val, file_changed))
             continue
         final_buf = validate_and_write(
             path,
@@ -753,6 +807,9 @@ def run_text_replace_batch(
             raw_path=raw_name,
             apply=(mode == "apply"),
         )
+        if final_buf == original:
+            continue
+        changed_edits += file_changed
         if mode == "apply":
             snapshots.append((path, original))
             committed_files.append(raw_name)
@@ -763,7 +820,7 @@ def run_text_replace_batch(
 
     if atomic:
         validated: list[tuple[Path, str, bytes, bytes]] = []
-        for path, raw_name, original, buf, file_val in staged:
+        for path, raw_name, original, buf, file_val, file_changed in staged:
             try:
                 final_buf = validate_and_write(
                     path,
@@ -776,6 +833,9 @@ def run_text_replace_batch(
             except FastEditError as exc:
                 all_errors.append(str(exc))
                 continue
+            if final_buf == original:
+                continue
+            changed_edits += file_changed
             validated.append((path, raw_name, original, final_buf))
         if all_errors:
             raise FastEditError(
@@ -920,6 +980,7 @@ def _apply_aider_file_blocks(
     original: bytes | None,
     file_items: list[tuple[int, str, bytes, bytes]],
     *,
+    check: bool = False,
     collect_all: bool = False,
 ) -> tuple[bytes | None, int, list[str]]:
     buf = original
@@ -952,7 +1013,13 @@ def _apply_aider_file_blocks(
             raise FastEditError(msg)
         try:
             buf, did = _apply_one(
-                rpath, buf, old_b, new_b, f"block #{idx}", replace_all=False
+                rpath,
+                buf,
+                old_b,
+                new_b,
+                f"block #{idx}",
+                original=original or b"",
+                check=check,
             )
         except FastEditError as exc:
             hint = _midline_substring_hint(buf, old_b)
@@ -996,7 +1063,7 @@ def run_aider_edit_batch(
     committed_files: list[str] = []
     diffs: list[str] = []
     snapshots: list[tuple[Path, bytes | None]] = []
-    staged: list[tuple[Path, str, bytes | None, bytes]] = []
+    staged: list[tuple[Path, str, bytes | None, bytes, int]] = []
     all_errors: list[str] = []
 
     for path in order:
@@ -1012,7 +1079,7 @@ def run_aider_edit_batch(
         original: bytes | None = path.read_bytes() if existed else None
         try:
             buf, file_changed, file_errors = _apply_aider_file_blocks(
-                original, file_items, collect_all=atomic
+                original, file_items, check=(mode == "check"), collect_all=atomic
             )
         except FastEditError as exc:
             if committed_files and not atomic:
@@ -1025,11 +1092,11 @@ def run_aider_edit_batch(
             all_errors.extend(file_errors)
             continue
 
-        if file_changed == 0 or buf is None:
+        # Blocks that cancel out (a move that is already done) change nothing.
+        if file_changed == 0 or buf is None or buf == original:
             continue
-        changed_blocks += file_changed
         if atomic:
-            staged.append((path, raw_name, original, buf))
+            staged.append((path, raw_name, original, buf, file_changed))
             continue
         if mode == "apply":
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1041,6 +1108,9 @@ def run_aider_edit_batch(
             raw_path=raw_name,
             apply=(mode == "apply"),
         )
+        if final_buf == original:
+            continue
+        changed_blocks += file_changed
         if mode == "apply":
             snapshots.append((path, original))
             committed_files.append(raw_name)
@@ -1051,7 +1121,7 @@ def run_aider_edit_batch(
 
     if atomic:
         validated: list[tuple[Path, str, bytes | None, bytes]] = []
-        for path, raw_name, original, buf in staged:
+        for path, raw_name, original, buf, file_changed in staged:
             try:
                 final_buf = validate_and_write(
                     path,
@@ -1064,6 +1134,9 @@ def run_aider_edit_batch(
             except FastEditError as exc:
                 all_errors.append(str(exc))
                 continue
+            if final_buf == original:
+                continue
+            changed_blocks += file_changed
             validated.append((path, raw_name, original, final_buf))
         if all_errors:
             raise FastEditError(

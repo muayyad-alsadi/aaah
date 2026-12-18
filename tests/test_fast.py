@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from collections.abc import Generator
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -740,6 +741,91 @@ class TestAiderEdit(unittest.TestCase):
             self.assertIn("matched as mid-line substring on L2", err_msg)
             self.assertIn("atomic: 0 files written", err_msg)
             self.assertEqual(f1.read_text(encoding="utf-8"), "a = 1\n")
+
+
+class TestDeleteAndMove(unittest.TestCase):
+    CHUNK = "def g():\n    a = 1\n    return a\n\n\n"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        env = mock.patch.dict(os.environ, {"AAAH_STATE_DIR": str(self.root / ".state")})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def _file(self, name: str, text: str) -> Path:
+        path = self.root / name
+        path.write_bytes(text.encode("utf-8"))
+        return path
+
+    @staticmethod
+    def _block(path: Path, old: str, new: str) -> str:
+        return f"{path}\n<<<<<<< SEARCH\n{old}=======\n{new}>>>>>>> REPLACE\n"
+
+    def test_delete_with_missing_text_fails_loudly(self) -> None:
+        from aaah.fast import run_aider_edit_batch
+
+        for name, text in (("lf", "b = 2\nc = 3\n"), ("crlf", "b = 2\r\nc = 3\r\n"), ("eof", "b = 2\nc = 3")):
+            with self.subTest(name):
+                path = self._file(f"{name}.txt", text)
+                with self.assertRaisesRegex(FastEditError, "there 0 times"):
+                    run_aider_edit_batch(self._block(path, "b = 9\n", ""))
+                with self.assertRaisesRegex(FastEditError, "there 0 times"):
+                    run_text_replace_batch([{"path": str(path), "old_text": "b = 9\n", "new_text": ""}])
+                self.assertEqual(path.read_bytes(), text.encode("utf-8"))
+
+    def test_finished_delete_is_still_a_no_op(self) -> None:
+        from aaah.fast import run_aider_edit_batch
+
+        cases = {
+            "lf": ("a = 1\nb = 2\nc = 3\n", "b = 2\n"),
+            "crlf": ("a = 1\r\nb = 2\r\nc = 3\r\n", "b = 2\n"),
+            "eof": ("a = 1\nb = 2", "b = 2\n"),
+            "indent": ("a = 1\n    b = 2\n    d = 4\nc = 3\n", "b = 2\nd = 4\n"),
+            "sibling": ("b = 2\nif c:\n    b = 2\n", "if c:\n    b = 2\n"),
+        }
+        for name, (text, old) in cases.items():
+            with self.subTest(name):
+                path = self._file(f"{name}.txt", text)
+                blocks = self._block(path, old, "")
+                self.assertEqual(run_aider_edit_batch(blocks)["changed"], 1)
+                after = path.read_bytes()
+                self.assertEqual(run_aider_edit_batch(blocks, mode="check")["changed"], 0)
+                self.assertEqual(run_aider_edit_batch(blocks)["changed"], 0)
+                self.assertEqual(path.read_bytes(), after)
+
+    def test_move_with_typo_does_not_duplicate_code(self) -> None:
+        from aaah.fast import run_aider_edit_batch
+
+        src = self._file("src.py", self.CHUNK + "X = 1\n")
+        dst = self._file("dst.py", "Y = 1\n")
+        paste = self._block(dst, "Y = 1\n", self.CHUNK + "Y = 1\n")
+        with self.assertRaises(FastEditError):
+            run_aider_edit_batch(self._block(src, self.CHUNK.replace("a = 1", "a = 2"), "") + paste)
+        self.assertEqual(dst.read_text(encoding="utf-8"), "Y = 1\n")
+
+        good = self._block(src, self.CHUNK, "") + paste
+        self.assertEqual(run_aider_edit_batch(good)["changed"], 2)
+        self.assertEqual(run_aider_edit_batch(good)["changed"], 0)
+
+    def test_same_file_move_is_idempotent(self) -> None:
+        from aaah.fast import list_undo, run_aider_edit_batch
+
+        path = self._file("m.py", "class A:\n    pass\n\n\n" + self.CHUNK + "X = 1\n")
+        edits = [(self.CHUNK, ""), ("class A:\n", self.CHUNK + "class A:\n")]
+        blocks = "".join(self._block(path, old, new) for old, new in edits)
+        json_edits = [{"path": str(path), "old_text": o, "new_text": n} for o, n in edits]
+        self.assertEqual(run_aider_edit_batch(blocks)["changed"], 2)
+        after = path.read_bytes()
+        for mode in ("check", "apply"):
+            for atomic in (True, False):
+                res = run_aider_edit_batch(blocks, mode=mode, atomic=atomic)
+                self.assertEqual((res["changed"], res["files"]), (0, []))
+                res = run_text_replace_batch(json_edits, mode=mode, atomic=atomic)
+                self.assertEqual((res["changed"], res["files"]), (0, []))
+        self.assertEqual(path.read_bytes(), after)
+        self.assertEqual(len(list_undo()), 1)
 
 
 class TestJsTsValidationAndFormat(unittest.TestCase):
