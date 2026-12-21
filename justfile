@@ -12,6 +12,41 @@ check:
 lint:
     ruff check .
 
+# install the latest ty and ruff from GitHub into ~/.local/bin, if not there yet
+update-tools:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$(uname -s)" in
+        Linux) os=unknown-linux-gnu ;;
+        Darwin) os=apple-darwin ;;
+        *) echo "update-tools: $(uname -s) is not supported. Install ty and ruff by hand" >&2; exit 1 ;;
+    esac
+    arch=$(uname -m)
+    [ "$arch" = arm64 ] && arch=aarch64
+    sum=sha256sum
+    command -v sha256sum >/dev/null || sum="shasum -a 256"
+    bin="$HOME/.local/bin"
+    mkdir -p "$bin"
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    for tool in ty ruff; do
+        tag=$(curl -fsSL "https://api.github.com/repos/astral-sh/$tool/releases/latest" |
+            python3 -c 'import json, sys; print(json.load(sys.stdin)["tag_name"])')
+        have=$({ "$bin/$tool" --version 2>/dev/null || true; } | awk '{print $2}')
+        if [ "$have" = "$tag" ]; then
+            echo "$tool $have is the latest"
+            continue
+        fi
+        name="$tool-$arch-$os"
+        url="https://github.com/astral-sh/$tool/releases/download/$tag/$name.tar.gz"
+        curl -fsSL -o "$tmp/$name.tar.gz" "$url"
+        curl -fsSL -o "$tmp/$name.tar.gz.sha256" "$url.sha256"
+        (cd "$tmp" && $sum -c "$name.tar.gz.sha256" >/dev/null)
+        tar -xzf "$tmp/$name.tar.gz" -C "$tmp" "$name/$tool"
+        install -m 755 "$tmp/$name/$tool" "$bin/$tool"
+        echo "$tool ${have:-none} -> $tag"
+    done
+
 # list bundled roles and their variables
 roles:
     python3 -m aaah.cli --roles
