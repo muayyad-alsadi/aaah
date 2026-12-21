@@ -6,7 +6,7 @@ banner:
   button:
     enable: true
     label: "Quick Start"
-    link: "/#quick-start"
+    link: "#quick-start"
   secondary_button:
     enable: true
     label: "Join Discussions"

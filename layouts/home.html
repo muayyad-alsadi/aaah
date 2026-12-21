@@ -34,7 +34,7 @@
                 {{ if .enable }}
                   <a
                     class="btn btn-primary"
-                    href="{{ .link | relLangURL }}"
+                    href="{{ if strings.HasPrefix .link `#` }}{{ .link }}{{ else }}{{ .link | relLangURL }}{{ end }}"
                     {{ if strings.HasPrefix .link `http` }}target="_blank" rel="noopener"{{ end }}>
                     {{ .label }}
                   </a>
