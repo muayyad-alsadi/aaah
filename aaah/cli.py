@@ -36,6 +36,7 @@ Flags handled by aaah:
 from __future__ import annotations
 
 import contextlib
+import importlib
 import io
 import json
 import os
@@ -1092,10 +1093,10 @@ class _JsonlStrings:
 
         self.trust: Any = str
         self.literal: Any = wrap_var
-        with contextlib.suppress(ImportError):
-            from ansible.template import trust_as_template  # type: ignore[import-untyped]
-
-            self.trust, self.literal = trust_as_template, str
+        # ansible-core 2.19+ only: read it at run time, so the type check passes on each version.
+        trust = vars(importlib.import_module("ansible.template")).get("trust_as_template")
+        if trust is not None:
+            self.trust, self.literal = trust, str
 
     def tasks(self, tasks: Any, names: set[str]) -> set[str]:
         """Mark the strings of tasks. Return the variables that the tasks add."""
@@ -1410,11 +1411,14 @@ def main(argv: list[str], *, stdin_bytes: bytes | None = None) -> None:
     def _has_playbook_arg(args: list[str]) -> bool:
         cli = PlaybookCLI(["aaah", *args])
         cli.init_parser()
-        for action in cli.parser._actions:
+        parser = cli.parser
+        if parser is None:
+            return False
+        for action in parser._actions:
             if action.dest == "args":
                 action.nargs = "*"
         try:
-            opts, _ = cli.parser.parse_known_args(args)
+            opts, _ = parser.parse_known_args(args)
         except SystemExit:
             return False
         return bool(getattr(opts, "args", None))
