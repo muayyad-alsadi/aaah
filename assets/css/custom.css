@@ -263,17 +263,28 @@ main li code {
   background: color-mix(in srgb, var(--color-darkmode-primary) 12%, var(--color-darkmode-light));
 }
 
-.aaah-copy-cmd .aaah-copy-status {
-  font-family: var(--font-primary);
-  font-size: 0.72rem;
-  font-weight: 600;
-  opacity: 0.7;
+.aaah-copy-cmd .aaah-copy-icon {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.65;
   transition: opacity 150ms ease;
 }
 
-.aaah-copy-cmd:hover .aaah-copy-status,
-.aaah-copy-cmd[data-copied="true"] .aaah-copy-status {
+.aaah-copy-cmd .aaah-copy-icon .icon-check {
+  display: none;
+}
+
+.aaah-copy-cmd:hover .aaah-copy-icon,
+.aaah-copy-cmd[data-copied="true"] .aaah-copy-icon {
   opacity: 1;
+}
+
+.aaah-copy-cmd[data-copied="true"] .aaah-copy-icon .icon-copy {
+  display: none;
+}
+
+.aaah-copy-cmd[data-copied="true"] .aaah-copy-icon .icon-check {
+  display: block;
 }
 
 /* Real-world evaluation tables */

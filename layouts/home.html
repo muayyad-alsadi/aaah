@@ -16,17 +16,27 @@
                 type="button"
                 class="aaah-copy-cmd"
                 data-copy="pip install aaah"
-                aria-label="Copy pip install aaah">
+                aria-label="Copy pip install aaah"
+                title="Copy command">
                 <span>pip install aaah</span>
-                <span class="aaah-copy-status" aria-live="polite">Copy</span>
+                <span class="aaah-copy-icon" aria-hidden="true">
+                  <svg class="icon-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                  <svg class="icon-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                </span>
+                <span class="sr-only aaah-copy-status" aria-live="polite"></span>
               </button>
               <button
                 type="button"
                 class="aaah-copy-cmd"
                 data-copy="aaah --init"
-                aria-label="Copy aaah --init">
+                aria-label="Copy aaah --init"
+                title="Copy command">
                 <span>aaah --init</span>
-                <span class="aaah-copy-status" aria-live="polite">Copy</span>
+                <span class="aaah-copy-icon" aria-hidden="true">
+                  <svg class="icon-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                  <svg class="icon-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                </span>
+                <span class="sr-only aaah-copy-status" aria-live="polite"></span>
               </button>
             </div>
             <div class="flex flex-wrap items-center gap-3">
@@ -155,9 +165,14 @@ ansible-playbook /dev/stdin
                     type="button"
                     class="aaah-copy-cmd w-full"
                     data-copy="{{ . }}"
-                    aria-label="Copy {{ . }}">
+                    aria-label="Copy {{ . }}"
+                    title="Copy command">
                     <span class="truncate">{{ . }}</span>
-                    <span class="aaah-copy-status shrink-0" aria-live="polite">Copy</span>
+                    <span class="aaah-copy-icon shrink-0" aria-hidden="true">
+                      <svg class="icon-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                      <svg class="icon-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                    </span>
+                    <span class="sr-only aaah-copy-status" aria-live="polite"></span>
                   </button>
                 </div>
               {{ end }}
@@ -298,7 +313,7 @@ ansible-playbook /dev/stdin
           if (status) status.textContent = "Copied";
           window.setTimeout(function () {
             btn.removeAttribute("data-copied");
-            if (status) status.textContent = "Copy";
+            if (status) status.textContent = "";
           }, 1600);
         });
       });
