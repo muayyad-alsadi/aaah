@@ -1,4 +1,4 @@
-"""aaah: Ansible as a Harness for AI coding agents."""
+"""aaah: AAAH as a Harness for AI coding agents."""
 
 from __future__ import annotations
 

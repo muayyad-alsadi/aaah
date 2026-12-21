@@ -1,8 +1,8 @@
 MUST, MUST NOT, SHOULD, SHOULD NOT: RFC 2119. Setup: `pip3 install aaah`.
 
-`aaah` = Ansible as a harness. One batch is one planned, idempotent Ansible task
-list: validated before each write, checked by a second run, and undone with
-`aaah undo`. `sed` and scripts do none of this.
+`aaah` reads bare Ansible tasks as JSONL from stdin. One batch is one planned,
+idempotent task list: validated before each write, checked by a second run,
+and undone with `aaah undo`. `sed` and scripts do none of this.
 
 **Workflow**
 

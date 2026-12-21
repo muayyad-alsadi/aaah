@@ -1,8 +1,9 @@
-# aaah — Ansible as a Harness
+# aaah — AAAH as a Harness
 
-`aaah` wraps `ansible-core` into a fast, atomic file-editing, validation, and
-AST refactoring harness for AI coding agents — and works just as well directly
-in your terminal.
+`aaah` (AAAH as a Harness, a recursive acronym) wraps `ansible-core` into a
+fast, atomic file-editing, validation, and AST refactoring harness for AI
+coding agents — and works just as well directly in your terminal.
+
 
 ## Background
 

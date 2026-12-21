@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Rules for agents that work in this repo (`aaah` — Ansible as a Harness).
+Rules for agents that work in this repo (`aaah`).
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY are used as in
 RFC 2119 and RFC 8174.
@@ -76,9 +76,9 @@ just publish      # build, check, and upload to PyPI (requires consent)
 
 Setup: `pip3 install aaah`.
 
-`aaah` = Ansible as a harness. One batch is one planned, idempotent Ansible task
-list: validated before each write, checked by a second run, and undone with
-`aaah undo`. `sed` and scripts do none of this.
+`aaah` reads bare Ansible tasks as JSONL from stdin. One batch is one planned,
+idempotent task list: validated before each write, checked by a second run,
+and undone with `aaah undo`. `sed` and scripts do none of this.
 
 **Workflow**
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""aaah: Ansible as a Harness — idempotent Ansible task runner for AI coding agents.
+"""aaah: AAAH as a Harness — idempotent Ansible task runner for AI coding agents.
 
 Usage:
 
