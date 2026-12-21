@@ -49,7 +49,6 @@ quickstart:
       command: "aaah --init"
     - title: "Let agents write Ansible"
       description: "Your agent sends one idempotent JSONL batch per task, with automatic `--check` verification and `aaah undo`."
-      command: "aaah <<'JSONL'"
 
 # Real-World Evaluation
 evaluation:
