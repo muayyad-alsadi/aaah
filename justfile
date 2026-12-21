@@ -18,6 +18,7 @@ theme:
 
 # Start local development server with live reload
 dev: theme
+    @test -f hugo_stats.json || hugo --gc --quiet
     npx concurrently "node scripts/themeGenerator.js --watch" "hugo server --disableFastRender --navigateToChanged"
 
 # Build the static production website into public/

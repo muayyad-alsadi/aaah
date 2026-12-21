@@ -75,13 +75,13 @@
 <!-- link main style -->
 <link
   href="{{ $styles.RelPermalink }}"
-  integrity="{{ $styles.Data.Integrity }}"
+  {{ with $styles.Data.Integrity }}integrity="{{ . }}"{{ end }}
   rel="stylesheet" />
 
 <!-- link lazy style -->
 <link
   rel="stylesheet"
   href="{{ $stylesLazy.RelPermalink }}"
-  integrity="{{ $stylesLazy.Data.Integrity }}"
+  {{ with $stylesLazy.Data.Integrity }}integrity="{{ . }}"{{ end }}
   media="print"
   onload="this.media='all'; this.onload=null;" />
