@@ -523,13 +523,35 @@ def _yaml_indented(text: str, spaces: int = 10) -> str:
     return "\n".join(f"{pad}{line}" if line else "" for line in text.rstrip("\n").splitlines())
 
 
+_SECTION = "## Agent Tooling (aaah)"
+_RFC = "MUST, MUST NOT, SHOULD, SHOULD NOT: RFC 2119. "
+
+
+def _head(paths: tuple[Path, ...]) -> str:
+    """Return the text of the first file in paths, before the aaah section."""
+    for path in paths:
+        if path.is_file():
+            return path.read_text(encoding="utf-8", errors="replace").partition(_SECTION)[0]
+    return ""
+
+
+def _link_task(dest: Path, src: str) -> str:
+    return f"    - file:\n        src: {src}\n        dest: {json.dumps(str(dest))}\n        state: link\n"
+
+
 def _build_init_tasks(langs: list[str], ast: bool) -> str:
-    """Build an Ansible playbook that wires AGENTS.md and docs/agents/ansible.md."""
+    """Build an Ansible playbook that wires AGENTS.md, CLAUDE.md and docs/agents/ansible.md."""
     agents_text, ansible_text = _render_init_docs(langs, ast)
     cwd = Path.cwd()
     agents_dir = cwd / "docs" / "agents"
     dest_ansible = agents_dir / "ansible.md"
     dest_agents = cwd / "AGENTS.md"
+    dest_claude = cwd / "CLAUDE.md"
+    if "RFC 2119" in _head((dest_agents, dest_claude)):
+        agents_text = agents_text.replace(_RFC, "", 1)
+    has_agents, has_claude = os.path.lexists(dest_agents), os.path.lexists(dest_claude)
+    link_agents = _link_task(dest_agents, "CLAUDE.md") if has_claude and not has_agents else ""
+    link_claude = "" if has_claude else _link_task(dest_claude, "AGENTS.md")
     indented_ansible = _yaml_indented(ansible_text, 10)
     indented_agents = _yaml_indented(agents_text, 10)
     return (
@@ -543,14 +565,16 @@ def _build_init_tasks(langs: list[str], ast: bool) -> str:
         f"        dest: {json.dumps(str(dest_ansible))}\n"
         "        content: !unsafe |2\n"
         f"{indented_ansible}\n"
+        f"{link_agents}"
         "    - copy:\n"
         f"        dest: {json.dumps(str(dest_agents))}\n"
         "        force: false\n"
         '        content: "# AGENTS.md\\n"\n'
+        f"{link_claude}"
         "    - blockinfile:\n"
         f"        path: {json.dumps(str(dest_agents))}\n"
         '        marker: "{mark}"\n'
-        '        marker_begin: "## Agent Tooling (aaah)"\n'
+        f'        marker_begin: "{_SECTION}"\n'
         '        marker_end: "<!-- /aaah -->"\n'
         "        insertafter: EOF\n"
         "        block: !unsafe |2\n"

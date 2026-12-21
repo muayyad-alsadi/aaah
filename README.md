@@ -369,8 +369,11 @@ bloat, installs no hooks, and never runs the CLI automatically.
 ### What happens when I run `aaah --init` in my repository?
 
 It adds one isolated `aaah` section to your `AGENTS.md` (and creates
-`docs/agents/ansible.md` for reference). Nothing is committed automatically —
-review the changes with `git diff` and commit them when ready.
+`docs/agents/ansible.md` for reference). If only one of `AGENTS.md` and
+`CLAUDE.md` exists, the other becomes a symlink to it. If your file already
+mentions RFC 2119 before the section, the section leaves that line out.
+Nothing is committed automatically — review the changes with `git diff` and
+commit them when ready.
 
 ### What happens if I run `aaah --init` twice in the same repository?
 

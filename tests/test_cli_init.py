@@ -112,6 +112,30 @@ class TestInit(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("choose from: golang, python, typescript, no-ast", proc.stderr)
 
+    def test_init_links_claude_and_agents(self) -> None:
+        rfc = "MUST, MUST NOT, SHOULD, SHOULD NOT: RFC 2119. "
+        for have, link, target in (("AGENTS.md", "CLAUDE.md", "AGENTS.md"), ("CLAUDE.md", "AGENTS.md", "CLAUDE.md")):
+            with self.subTest(have), tempfile.TemporaryDirectory() as tmp:
+                cwd = Path(tmp)
+                (cwd / have).write_text("# Rules\n\nWords as in RFC 2119.\n", encoding="utf-8")
+                for _ in range(2):
+                    proc = _run_aaah(["--init", "python", "--no-verify"], cwd)
+                    self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertEqual(str((cwd / link).readlink()), target)
+                text = (cwd / target).read_text(encoding="utf-8")
+                self.assertEqual(text.count("## Agent Tooling (aaah)"), 1)
+                self.assertNotIn(rfc, text)
+                self.assertIn("Setup: `pip3 install aaah`.", text)
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            (cwd / "CLAUDE.md").write_text("# Claude\n", encoding="utf-8")
+            (cwd / "AGENTS.md").write_text("# Agents\n", encoding="utf-8")
+            proc = _run_aaah(["--init", "python", "--no-verify"], cwd)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertFalse((cwd / "CLAUDE.md").is_symlink())
+            self.assertEqual((cwd / "CLAUDE.md").read_text(encoding="utf-8"), "# Claude\n")
+            self.assertIn(rfc, (cwd / "AGENTS.md").read_text(encoding="utf-8"))
+
     def test_detect_langs_orders_by_file_count_and_skips_ignored_dirs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cwd = Path(tmp)
