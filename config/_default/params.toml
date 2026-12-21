@@ -1,0 +1,78 @@
+#################### default parameters ############################
+favicon = "images/favicon.png"
+logo = "images/logo.png"
+logo_darkmode = "images/logo-dark.png"
+logo_width = "64px"
+logo_height = "56px"
+logo_webp = true
+logo_text = "Aaah"
+
+# navbar fixed to top
+navbar_fixed = true
+
+# theme-mode (follows system by default; no cookies or localStorage)
+theme_switcher = true
+theme_default = "system"
+
+# Main Sections
+mainSections = ["pages"]
+
+# copyright
+copyright = "© Aaah — AAAH as a Harness."
+trademark_notice = "Aaah is an independent community project and is not affiliated with, endorsed, or sponsored by Red Hat, Inc. Ansible is a registered trademark of Red Hat, Inc."
+
+# Preloader
+[preloader]
+enable = false
+preloader = ""
+
+# Navigation button
+[navigation_button]
+enable = true
+label = "GitHub"
+link = "https://github.com/muayyad-alsadi/aaah"
+
+# LLMs Configuration
+[llms]
+generate_llms_txt = true
+generate_llms_full_txt = true
+include = []
+exclude = []
+
+# search
+[search]
+enable = false
+primary_color = "#2B8A8C"
+include_sections = ["pages"]
+show_image = false
+show_description = true
+show_tags = false
+show_categories = false
+
+# announcement (disabled; no state/cookies)
+[announcement]
+enable = false
+
+# seo meta data for OpenGraph / Twitter Card
+[metadata]
+keywords = ["Aaah", "AAAH as a Harness", "Ansible", "AI Coding Agents", "Agent Harness", "Idempotent Editing"]
+description = "Aaah (AAAH as a Harness) is an agent harness powered by Ansible automation. Keep your current harness untouched and hook it via AGENTS.md."
+author = "Aaah"
+twitter = ""
+image = "images/og-image.png"
+
+# cookies (disabled; site ships no cookies or trackers)
+[cookies]
+enable = false
+
+# google map (disabled)
+[google_map]
+enable = false
+
+# Subscription (disabled)
+[subscription]
+enable = false
+
+# OpenRemark Comments (disabled)
+[open_remark]
+enable = false

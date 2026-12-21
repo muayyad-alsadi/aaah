@@ -1,0 +1,251 @@
+/* Aaah custom styles — powered by data/theme.json tokens */
+
+.aaah-anchor {
+  scroll-margin-top: 5.5rem;
+}
+
+/* Sticky header separation */
+.header {
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 65%, transparent);
+}
+
+.dark .header {
+  border-bottom-color: var(--color-darkmode-border);
+}
+
+/* Browser surfaces: selection and keyboard focus */
+::selection {
+  background: var(--color-highlight);
+  color: var(--color-dark);
+}
+
+.dark ::selection {
+  background: var(--color-darkmode-highlight);
+  color: var(--color-darkmode-dark);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 3px;
+}
+
+.dark :focus-visible {
+  outline-color: var(--color-darkmode-primary);
+}
+
+#nav-toggle:focus-visible,
+[data-theme-switcher]:focus-visible {
+  outline: none;
+}
+
+#nav-toggle:focus-visible + label,
+.theme-switcher:has([data-theme-switcher]:focus-visible) label {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 3px;
+  border-radius: 9999px;
+}
+
+.dark #nav-toggle:focus-visible + label,
+.dark .theme-switcher:has([data-theme-switcher]:focus-visible) label {
+  outline-color: var(--color-darkmode-primary);
+}
+
+/* Button interaction polish */
+.btn-primary:hover {
+  background-color: color-mix(in srgb, var(--color-primary) 86%, #000000);
+  border-color: color-mix(in srgb, var(--color-primary) 86%, #000000);
+}
+
+.btn-primary:active {
+  transform: translateY(1px);
+}
+
+.dark .btn-primary:hover {
+  background-color: var(--color-darkmode-accent);
+  border-color: var(--color-darkmode-accent);
+}
+
+.btn-outline-primary:active {
+  transform: translateY(1px);
+}
+
+/* Footer link hover states */
+footer a {
+  transition: color 150ms ease, opacity 150ms ease;
+}
+
+footer a:hover {
+  color: var(--color-primary);
+}
+
+.dark footer a:hover {
+  color: var(--color-darkmode-primary);
+}
+
+footer .social-icons li a:hover {
+  opacity: 0.85;
+  color: #ffffff;
+}
+
+.dark footer .social-icons li a:hover {
+  opacity: 0.88;
+  color: var(--color-text-dark);
+}
+
+/* Inline code inside body copy and cards */
+main p code,
+main li code {
+  border-radius: 0.32rem;
+  background: color-mix(in srgb, var(--color-highlight) 32%, transparent);
+  padding: 0.1rem 0.36rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.86em;
+  color: var(--color-primary);
+}
+
+.dark main p code,
+.dark main li code {
+  background: color-mix(in srgb, var(--color-darkmode-primary) 16%, transparent);
+  color: var(--color-darkmode-accent);
+}
+
+/* Hero terminal card */
+.aaah-terminal {
+  border-radius: 0.875rem;
+  border: 1px solid #1f3537;
+  background: #0d1314;
+  color: #e2e8f0;
+  overflow: hidden;
+}
+
+.dark .aaah-terminal {
+  border-color: var(--color-darkmode-border);
+  background: #090e0f;
+}
+
+.aaah-terminal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #1f3537;
+  padding: 0.65rem 1.1rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  color: #9fe2e4;
+  background: #111b1d;
+}
+
+.aaah-terminal pre {
+  margin: 0;
+  padding: 1.15rem 1.25rem;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.79rem;
+  line-height: 1.65;
+  color: #e2e8f0;
+  background: transparent;
+}
+
+.aaah-terminal .tok-cmd {
+  color: #9fe2e4;
+}
+
+.aaah-terminal .tok-key {
+  color: #5bbdbf;
+}
+
+.aaah-terminal .tok-ok {
+  color: #9fe2e4;
+  font-weight: 600;
+}
+
+/* Surface cards */
+.aaah-card {
+  border-radius: 0.875rem;
+  border: 1px solid var(--color-border);
+  background: var(--color-light);
+  padding: 1.5rem;
+  transition: border-color 150ms ease;
+}
+
+.aaah-card:hover {
+  border-color: var(--color-accent);
+}
+
+.dark .aaah-card {
+  border-color: var(--color-darkmode-border);
+  background: var(--color-darkmode-light);
+}
+
+.dark .aaah-card:hover {
+  border-color: var(--color-darkmode-primary);
+}
+
+.aaah-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex-shrink: 0;
+  border-radius: 0.55rem;
+  background: var(--color-primary);
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 0.95rem;
+}
+
+.dark .aaah-step-num {
+  background: var(--color-darkmode-primary);
+  color: #0d1314;
+}
+
+/* Copyable command pills */
+.aaah-copy-cmd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--color-border);
+  background: var(--color-light);
+  padding: 0.4rem 0.75rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.875rem;
+  color: var(--color-primary);
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.aaah-copy-cmd:hover {
+  border-color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-highlight) 24%, var(--color-light));
+}
+
+.aaah-copy-cmd:active {
+  transform: translateY(1px);
+}
+
+.dark .aaah-copy-cmd {
+  border-color: var(--color-darkmode-border);
+  background: var(--color-darkmode-light);
+  color: var(--color-darkmode-accent);
+}
+
+.dark .aaah-copy-cmd:hover {
+  border-color: var(--color-darkmode-primary);
+  background: color-mix(in srgb, var(--color-darkmode-primary) 12%, var(--color-darkmode-light));
+}
+
+.aaah-copy-cmd .aaah-copy-status {
+  font-family: var(--font-primary);
+  font-size: 0.72rem;
+  font-weight: 600;
+  opacity: 0.7;
+  transition: opacity 150ms ease;
+}
+
+.aaah-copy-cmd:hover .aaah-copy-status,
+.aaah-copy-cmd[data-copied="true"] .aaah-copy-status {
+  opacity: 1;
+}

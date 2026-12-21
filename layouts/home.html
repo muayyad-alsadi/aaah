@@ -1,0 +1,185 @@
+{{ define "main" }}
+  <!-- Hero -->
+  {{ with .Params.banner }}
+    <section class="section pt-12 pb-14 lg:pt-16 lg:pb-20">
+      <div class="container">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+          <div class="lg:col-span-6">
+            <h1 class="mb-5 text-h3 lg:text-h1 leading-tight tracking-tight">
+              {{ .title | markdownify }}
+            </h1>
+            <p class="mb-6 text-lg leading-relaxed max-w-[60ch]">
+              {{ .content | markdownify }}
+            </p>
+            <div class="mb-7 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                class="aaah-copy-cmd"
+                data-copy="pip install aaah"
+                aria-label="Copy pip install aaah">
+                <span>pip install aaah</span>
+                <span class="aaah-copy-status" aria-live="polite">Copy</span>
+              </button>
+              <button
+                type="button"
+                class="aaah-copy-cmd"
+                data-copy="aaah --init"
+                aria-label="Copy aaah --init">
+                <span>aaah --init</span>
+                <span class="aaah-copy-status" aria-live="polite">Copy</span>
+              </button>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+              {{ with .button }}
+                {{ if .enable }}
+                  <a
+                    class="btn btn-primary"
+                    href="{{ .link | relLangURL }}"
+                    {{ if strings.HasPrefix .link `http` }}target="_blank" rel="noopener"{{ end }}>
+                    {{ .label }}
+                  </a>
+                {{ end }}
+              {{ end }}
+              {{ with .secondary_button }}
+                {{ if .enable }}
+                  <a
+                    class="btn btn-outline-primary"
+                    href="{{ .link | relLangURL }}"
+                    {{ if strings.HasPrefix .link `http` }}target="_blank" rel="noopener"{{ end }}>
+                    {{ .label }}
+                  </a>
+                {{ end }}
+              {{ end }}
+            </div>
+          </div>
+
+          <div class="lg:col-span-6">
+            <div class="aaah-terminal">
+              <div class="aaah-terminal-bar">
+                <span>aaah &lt;&lt;'JSONL'</span>
+                <span>one planned batch</span>
+              </div>
+              <pre><code><span class="tok-cmd">$ pip install aaah &amp;&amp; aaah --init</span>
+
+<span class="tok-cmd">$ aaah &lt;&lt;'JSONL'</span>
+{<span class="tok-key">"copy"</span>: {<span class="tok-key">"dest"</span>: "docs/note.md", <span class="tok-key">"content"</span>: "# Ready\n"}}
+{<span class="tok-key">"ast_refactor"</span>: {<span class="tok-key">"op"</span>: "rename", <span class="tok-key">"path"</span>: "app.py", <span class="tok-key">"symbol"</span>: "run", <span class="tok-key">"to"</span>: "exec"}}
+{<span class="tok-key">"text_replace"</span>: {<span class="tok-key">"edits"</span>: [{<span class="tok-key">"path"</span>: "docs.md", <span class="tok-key">"old_text"</span>: "v1", <span class="tok-key">"new_text"</span>: "v2"}]}}
+{<span class="tok-key">"file"</span>: {<span class="tok-key">"path"</span>: "tmp/old.txt", <span class="tok-key">"state"</span>: "absent"}}
+JSONL
+<span class="tok-ok">changed 4, ok 4, skipped 0, failed 0</span>
+
+<span class="tok-cmd">$ aaah undo</span>
+<span class="tok-ok">restored 3 files from last batch</span></code></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  {{ end }}
+  <!-- /Hero -->
+
+  <!-- Why Aaah -->
+  {{ with .Params.benefits }}
+    <section id="why-aaah" class="section-sm aaah-anchor">
+      <div class="container">
+        <div class="mx-auto mb-10 max-w-2xl text-center">
+          <h2 class="mb-3">{{ .title | markdownify }}</h2>
+          <p class="text-lg">{{ .subtitle | markdownify }}</p>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {{ range .items }}
+            <div class="aaah-card flex flex-col">
+              <h3 class="h5 mb-2.5">{{ .title }}</h3>
+              <p class="mb-0 text-sm leading-relaxed">{{ .description | markdownify }}</p>
+            </div>
+          {{ end }}
+        </div>
+      </div>
+    </section>
+  {{ end }}
+  <!-- /Why Aaah -->
+
+  <!-- Quick Start -->
+  {{ with .Params.quickstart }}
+    <section id="quick-start" class="section-sm aaah-anchor">
+      <div class="container">
+        <div class="mx-auto mb-10 max-w-2xl text-center">
+          <h2 class="mb-3">{{ .title | markdownify }}</h2>
+          <p class="text-lg">{{ .subtitle | markdownify }}</p>
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {{ range $i, $step := .steps }}
+            <div class="aaah-card flex flex-col">
+              <div class="mb-4 flex items-center gap-3">
+                <span class="aaah-step-num">{{ add $i 1 }}</span>
+                <h3 class="h5 mb-0">{{ $step.title }}</h3>
+              </div>
+              <p class="mb-5 text-sm leading-relaxed">{{ $step.description | markdownify }}</p>
+              {{ with $step.command }}
+                <div class="mt-auto">
+                  <button
+                    type="button"
+                    class="aaah-copy-cmd w-full"
+                    data-copy="{{ . }}"
+                    aria-label="Copy {{ . }}">
+                    <span class="truncate">{{ . }}</span>
+                    <span class="aaah-copy-status shrink-0" aria-live="polite">Copy</span>
+                  </button>
+                </div>
+              {{ end }}
+            </div>
+          {{ end }}
+        </div>
+      </div>
+    </section>
+  {{ end }}
+  <!-- /Quick Start -->
+
+  <!-- How It Works -->
+  {{ with .Params.highlights }}
+    <section id="how-it-works" class="section-sm aaah-anchor">
+      <div class="container">
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-8">
+          {{ range . }}
+            <div class="aaah-card flex flex-col">
+              <h3 class="h4 mb-3">{{ .title | markdownify }}</h3>
+              <p class="mb-5 leading-relaxed">{{ .content | markdownify }}</p>
+              <ul class="space-y-3">
+                {{ range .bulletpoints }}
+                  <li class="relative pl-6 text-sm leading-relaxed">
+                    <i class="fa fa-check absolute left-0 top-1 text-primary dark:text-darkmode-primary"></i>
+                    {{ . | markdownify }}
+                  </li>
+                {{ end }}
+              </ul>
+            </div>
+          {{ end }}
+        </div>
+      </div>
+    </section>
+  {{ end }}
+  <!-- /How It Works -->
+
+  <!-- Call to action -->
+  {{ partial "call-to-action" . }}
+  <!-- /Call to action -->
+
+  <script>
+    document.querySelectorAll("[data-copy]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var text = btn.getAttribute("data-copy");
+        var status = btn.querySelector(".aaah-copy-status");
+        if (!text || !navigator.clipboard) return;
+        navigator.clipboard.writeText(text).then(function () {
+          btn.setAttribute("data-copied", "true");
+          if (status) status.textContent = "Copied";
+          window.setTimeout(function () {
+            btn.removeAttribute("data-copied");
+            if (status) status.textContent = "Copy";
+          }, 1600);
+        });
+      });
+    });
+  </script>
+{{ end }}

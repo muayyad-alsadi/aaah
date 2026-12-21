@@ -1,0 +1,29 @@
+# Hugo build output and caches
+/public/
+/resources/
+.hugo_build.lock
+hugo_stats.json
+
+# Generated theme CSS
+/themes/hugoplate/assets/css/generated-theme.css
+
+# Node dependencies
+/node_modules/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Workspace-local knowledge store (managed by sila)
+.sila/
+
+# Local Impeccable runtime files (keep .impeccable/config.json tracked)
+/.impeccable/config.local.json
+/.impeccable/shots/
+/.impeccable/hook.cache.json
+/.claude/settings.local.json

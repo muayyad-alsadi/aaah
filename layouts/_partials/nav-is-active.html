@@ -1,0 +1,14 @@
+{{ $raw := .URL }}
+{{ if or (findRE `^https?://` $raw) (hasPrefix $raw "#") }}
+  {{ return false }}
+{{ end }}
+{{ $menuURL := $raw | relLangURL | strings.TrimSuffix "/" }}
+{{ $pageURL := .Page.RelPermalink | strings.TrimSuffix "/" }}
+{{ if eq $menuURL $pageURL }}
+  {{ return true }}
+{{ end }}
+{{/* Home is "/" and must not match every page. */}}
+{{ if eq $menuURL "" }}
+  {{ return false }}
+{{ end }}
+{{ return hasPrefix $pageURL (printf "%s/" $menuURL) }}

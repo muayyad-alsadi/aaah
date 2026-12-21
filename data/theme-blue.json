@@ -1,0 +1,60 @@
+{
+  "colors": {
+    "default": {
+      "theme_color": {
+        "primary": "#1569B5",
+        "accent": "#4A8BC9",
+        "highlight": "#ABD9F3",
+        "yellow": "#FDBA48",
+        "yellow_highlight": "#F8EBA7",
+        "pink": "#F7BDC0",
+        "pink_shadow": "#DE8F98",
+        "pink_accent": "#F15A54",
+        "brown_outline": "#441E0D",
+        "body": "#FFFFFF",
+        "border": "#797878",
+        "light": "#F4F8FC",
+        "dark": "#000000"
+      },
+      "text_color": {
+        "text": "#363636",
+        "text_dark": "#000000",
+        "text_light": "#797878"
+      }
+    },
+    "darkmode": {
+      "theme_color": {
+        "primary": "#4A8BC9",
+        "accent": "#ABD9F3",
+        "highlight": "#1569B5",
+        "yellow": "#FDBA48",
+        "yellow_highlight": "#F8EBA7",
+        "pink": "#F7BDC0",
+        "pink_shadow": "#DE8F98",
+        "pink_accent": "#F15A54",
+        "brown_outline": "#441E0D",
+        "body": "#000000",
+        "border": "#797878",
+        "light": "#333233",
+        "dark": "#FFFFFF"
+      },
+      "text_color": {
+        "text": "#FFFFFF",
+        "text_dark": "#FFFFFF",
+        "text_light": "#ABD9F3"
+      }
+    }
+  },
+  "fonts": {
+    "font_family": {
+      "primary": "Plus Jakarta Sans:wght@400;600;700;800",
+      "primary_type": "sans-serif",
+      "secondary": "Plus Jakarta Sans:wght@400;600;700;800",
+      "secondary_type": "sans-serif"
+    },
+    "font_size": {
+      "base": "16",
+      "scale": "1.2"
+    }
+  }
+}

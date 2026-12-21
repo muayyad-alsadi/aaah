@@ -1,0 +1,48 @@
+############# English navigation ##############
+
+# main menu
+[[main]]
+name = "Home"
+url = "/"
+weight = 1
+
+[[main]]
+name = "Why Aaah"
+url = "/#why-aaah"
+weight = 2
+
+[[main]]
+name = "Quick Start"
+url = "/#quick-start"
+weight = 3
+
+[[main]]
+name = "How It Works"
+url = "/#how-it-works"
+weight = 4
+
+# footer menu
+[[footer]]
+name = "Why Aaah"
+url = "/#why-aaah"
+weight = 1
+
+[[footer]]
+name = "Quick Start"
+url = "/#quick-start"
+weight = 2
+
+[[footer]]
+name = "GitHub"
+url = "https://github.com/muayyad-alsadi/aaah"
+weight = 3
+
+[[footer]]
+name = "PyPI"
+url = "https://pypi.org/project/aaah/"
+weight = 4
+
+[[footer]]
+name = "Privacy Policy"
+url = "/privacy-policy/"
+weight = 5

@@ -1,0 +1,14 @@
+{
+  "main": [
+    {
+      "name": "github",
+      "icon": "fab fa-github",
+      "link": "https://github.com/muayyad-alsadi/aaah"
+    },
+    {
+      "name": "pypi",
+      "icon": "fab fa-python",
+      "link": "https://pypi.org/project/aaah/"
+    }
+  ]
+}
