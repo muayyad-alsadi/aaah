@@ -10,7 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from aaah.cli import _check_typescript_tools, _detect_langs, _render_init_docs, _templates_dir
+from aaah.cli import _RFC, _check_typescript_tools, _detect_langs, _render_init_docs, _templates_dir
+from aaah.records import new_file_mode
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -135,6 +136,12 @@ class TestInit(unittest.TestCase):
             self.assertFalse((cwd / "CLAUDE.md").is_symlink())
             self.assertEqual((cwd / "CLAUDE.md").read_text(encoding="utf-8"), "# Claude\n")
             self.assertIn(rfc, (cwd / "AGENTS.md").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            proc = _run_aaah(["--init", "python", "--no-verify"], cwd)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(str((cwd / "CLAUDE.md").readlink()), "AGENTS.md")
+            self.assertEqual((cwd / "AGENTS.md").stat().st_mode & 0o777, new_file_mode())
 
     def test_detect_langs_orders_by_file_count_and_skips_ignored_dirs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -249,7 +256,8 @@ class TestInit(unittest.TestCase):
                     stored = (_templates_dir() / lang / name).read_text(encoding="utf-8")
                     self.assertEqual(stored, text.rstrip("\n") + "\n")
         agents, ansible = _render_init_docs(["python", "golang", "typescript"])
-        self.assertIn(agents.strip(), (ROOT / "AGENTS.md").read_text(encoding="utf-8"))
+        # This repo's AGENTS.md names RFC 2119 before the section, so --init leaves that line out.
+        self.assertIn(agents.replace(_RFC, "", 1).strip(), (ROOT / "AGENTS.md").read_text(encoding="utf-8"))
         self.assertEqual(ansible.strip(), (ROOT / "docs/agents/ansible.md").read_text(encoding="utf-8").strip())
 
     def test_templates_list_bundled_roles_without_discovery(self) -> None:

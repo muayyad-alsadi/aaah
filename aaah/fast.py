@@ -34,6 +34,7 @@ from aaah.records import (
     atomic_replace,
     edit_key,
     list_undo,
+    new_file_mode,
     state_dir,
 )
 
@@ -287,6 +288,8 @@ def validate_and_write(
         if apply:
             if target.exists():
                 shutil.copymode(target, tmp_path)
+            else:
+                tmp_path.chmod(new_file_mode())
             tmp_path.replace(target)
             replaced = True
         return final_data

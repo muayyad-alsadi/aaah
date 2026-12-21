@@ -74,7 +74,7 @@ just publish      # build, check, and upload to PyPI (requires consent)
 
 ## Agent Tooling (aaah)
 
-MUST, MUST NOT, SHOULD, SHOULD NOT: RFC 2119. Setup: `pip3 install aaah`.
+Setup: `pip3 install aaah`.
 
 `aaah` = Ansible as a harness. One batch is one planned, idempotent Ansible task
 list: validated before each write, checked by a second run, and undone with

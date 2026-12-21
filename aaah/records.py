@@ -314,6 +314,13 @@ def end_run(run_id: str, cwd: Path | None = None) -> None:
     (state_dir(cwd) / "done" / f"{run_id}.json").unlink(missing_ok=True)
 
 
+def new_file_mode() -> int:
+    """Return the mode that the user's umask gives a new file."""
+    mask = os.umask(0)
+    os.umask(mask)
+    return 0o666 & ~mask
+
+
 def _stage(target: Path, data: bytes) -> Path:
     """Write data to a temporary file next to the target."""
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -324,6 +331,8 @@ def _stage(target: Path, data: bytes) -> Path:
             handle.write(data)
         if target.exists():
             shutil.copymode(target, tmp)
+        else:
+            tmp.chmod(new_file_mode())
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
