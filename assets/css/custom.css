@@ -199,19 +199,29 @@ main li a:not(.btn):hover {
   color: var(--color-darkmode-accent);
 }
 
-/* Inline code inside body copy and cards */
+/* Inline code inside body copy, headings, and cards */
 main p code,
-main li code {
+main li code,
+main h3 code {
   border-radius: 0.32rem;
   background: color-mix(in srgb, var(--color-highlight) 32%, transparent);
   padding: 0.1rem 0.36rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.86em;
   color: var(--color-primary);
+  overflow-wrap: anywhere;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+main h3 code {
+  font-size: 0.88em;
+  font-weight: 700;
 }
 
 .dark main p code,
-.dark main li code {
+.dark main li code,
+.dark main h3 code {
   background: color-mix(in srgb, var(--color-darkmode-primary) 16%, transparent);
   color: var(--color-darkmode-accent);
 }
@@ -395,6 +405,7 @@ main li code {
   border-bottom: 1px solid var(--color-border);
   padding: 0.55rem 0.65rem;
   vertical-align: top;
+  font-variant-numeric: tabular-nums;
 }
 
 .dark .aaah-eval-table th,
