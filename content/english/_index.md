@@ -2,11 +2,13 @@
 # Hero well
 hero:
   title: "AAAH as a Harness"
+  subtitle: "An agent harness powered by Ansible automation. Edits are batched in one round trip. Reliable, idempotent, verifiable."
+  note: "100% of Aaah was written by Aaah itself."
 
 # Banner (intro + terminal section)
 banner:
   title: "Keep your harness. Upgrade how agents edit."
-  content: "**Aaah** (**AAAH as a Harness**) is an agent harness powered by Ansible automation — and **100% written by Aaah itself**. Keep your current harness and workflows untouched. Hook it with a couple of lines in `AGENTS.md`, and let agents write Ansible tasks they already know."
+  content: "Keep your current harness and workflows untouched. Hook it with a couple of lines in `AGENTS.md`, and let agents write Ansible tasks they already know."
   button:
     enable: true
     label: "Quick Start"

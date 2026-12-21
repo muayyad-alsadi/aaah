@@ -17,9 +17,19 @@
           </svg>
           <div class="aaah-hero-well-inner grid grid-cols-1 md:grid-cols-12 gap-8 items-center">
             <div class="md:col-span-7 text-center md:text-left">
-              <h1 class="mb-0 aaah-hero-title leading-none tracking-tight">
+              <h1 class="mb-4 aaah-hero-title leading-none tracking-tight">
                 {{ .title | markdownify }}
               </h1>
+              {{ with .subtitle }}
+                <p class="mb-3 text-lg leading-relaxed max-w-[54ch] mx-auto md:mx-0">
+                  {{ . | markdownify }}
+                </p>
+              {{ end }}
+              {{ with .note }}
+                <p class="mb-0 text-sm font-semibold text-primary dark:text-darkmode-primary">
+                  {{ . | markdownify }}
+                </p>
+              {{ end }}
             </div>
             <div class="md:col-span-5 flex justify-center md:justify-end">
               {{ with $heroLogo }}
