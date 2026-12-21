@@ -140,7 +140,16 @@ JSONL
 
   <!-- Why Aaah -->
   {{ with .Params.benefits }}
-    <section id="why-aaah" class="section-sm aaah-anchor">
+    <section id="why-aaah" class="section-sm aaah-anchor aaah-grid-band">
+      <svg class="aaah-hero-grid aaah-grid-band-bg" aria-hidden="true">
+        <defs>
+          <pattern id="grid-why" width="40" height="40" patternUnits="userSpaceOnUse">
+            <path d="M 40 0 L 0 0 0 40" class="c-grid" fill="none" stroke-width="0.5"></path>
+            <circle cx="0" cy="0" r="1.4" class="c-grid-dot"></circle>
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="url(#grid-why)"></rect>
+      </svg>
       <div class="container">
         <div class="mx-auto mb-10 max-w-2xl text-center">
           <h2 class="mb-3">{{ .title | markdownify }}</h2>

@@ -42,6 +42,21 @@
   pointer-events: none;
 }
 
+.aaah-grid-band {
+  position: relative;
+  overflow: hidden;
+}
+
+.aaah-grid-band > .container {
+  position: relative;
+  z-index: 1;
+}
+
+.aaah-grid-band-bg {
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 12%, #000 88%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 12%, #000 88%, transparent 100%);
+}
+
 .c-grid {
   stroke: color-mix(in srgb, var(--color-primary) 15%, transparent);
 }
