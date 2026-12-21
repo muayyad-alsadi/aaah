@@ -77,6 +77,8 @@ NESTED = (
 )
 DOC = 'EX = r"""\ndef h(x):\n...\n    return x\n"""\ndef h(x):\n    y = 1\n    return x\n'
 TABLE = "head\n| a | long text here\n| b | x\n| c | more text\nend\n"
+LONG = "x = 1\nThis is a very long long long long line with many thing\nz = 2\n"
+SHORT_START = "This is a very long long long long line\n"
 FILES = {
     "a.py": A,
     "t.py": TWO,
@@ -582,7 +584,9 @@ class TestErrors(Sandbox):
         chunk = b("a.py", f"{LOAD}...\n        config = 2\n{LOAD_END}", "")
         self.works({"a.py": A}, chunk, {"a.py": "class C:\n" + A[A.index(f"\n{TAIL}") :]})
         self.start({"a.py": A})
-        self.assertEqual(self.run_edit(chunk, validate=False)["notes"], ["a.py: ... = L3-8, 6 lines, deleted"])
+        self.assertEqual(
+            self.run_edit(chunk, validate=False)["notes"], ["a.py:3-8: '...' deleted 6 lines. Wrong? 'aaah undo'"]
+        )
 
     def test_v2_e8_new_file_with_numbers(self) -> None:
         self.says(
@@ -808,8 +812,8 @@ class TestNotesAndOldErrors(Sandbox):
         return self.run_edit(chunks, run, validate=False).get("notes", [])
 
     def test_v2_n1_note_uncaptured_mark(self) -> None:
-        head = "note: a.py: wrote "
-        tail = " as plain text; SEARCH did not capture it"
+        head = "a.py: wrote "
+        tail = " as text. To paste, capture it with '...name' in SEARCH"
         for new, line in (
             (f"{TAIL}    ...\n", "'...'"),
             (f"{TAIL}    # ... rest\n{TAIL_END}", "'# ... rest'"),
@@ -823,20 +827,21 @@ class TestNotesAndOldErrors(Sandbox):
     def test_v2_n2_note_skipped_range(self) -> None:
         files = {"a.py": A, "u.py": "import os\n", "m.md": TABLE}
         for chunks, note in (
-            (CUT + PASTE, "a.py: ...body = L13-13, 1 lines, moved"),
-            (ADD, "a.py: ...body = L13-13, 1 lines, kept"),
-            (b("a.py", STUB, ""), "a.py: ... = L13-13, 1 lines, deleted"),
-            (b("a.py", STUB, COPY), "a.py: ... = L13-13, 1 lines, kept"),
-            (b("m.md", "| a | ...\n", "| z | ...\n"), "m.md: ... = L2, 14 characters, kept"),
+            (CUT + PASTE, "a.py:13-13: '...body' moved 1 line"),
+            (ADD, "a.py:13-13: '...body' kept 1 line"),
+            (b("a.py", STUB, ""), "a.py:13-13: '...' deleted 1 line"),
+            (b("a.py", STUB, COPY), "a.py:13-13: '...' kept 1 line"),
+            (b("m.md", "| a | ...\n", "| z | ...\n"), "m.md:2: '...' kept 14 characters"),
         ):
             with self.subTest(note):
-                self.assertEqual(self.notes(files, chunks), [note])
+                self.assertEqual(self.notes(files, chunks), [f"{note}. Wrong? 'aaah undo'"])
                 again = self.run_edit(chunks, "1", check=True)
                 self.assertEqual(again["notes"], [])
 
     def test_v2_n3_note_indentation(self) -> None:
         paste = b("a.py", "class C:\n", "class C:\n    def tail(self, x):\n        ...body\n        return y\n")
-        self.assertIn("a.py: ...body, indent 4 -> 8", self.notes({"a.py": A}, CUT + paste))
+        note = "a.py: '...body' indented from 4 to 8. Wrong? 'aaah undo'"
+        self.assertIn(note, self.notes({"a.py": A}, CUT + paste))
 
     def test_v2_t1_many_places_old_text(self) -> None:
         self.says(
@@ -1065,6 +1070,41 @@ ERRORS = {
 }
 
 
+class TestCutLine(Sandbox):
+    """A SEARCH line with no '...' matches a longer file line by its start."""
+
+    def edit(self, files: str, chunk: str) -> tuple[str, list[str]]:
+        self.start({"m.md": files})
+        try:
+            notes = self.run_edit(chunk, validate=False)["notes"]
+        except FastEditError as exc:
+            return str(exc).split("\n")[0], []
+        return self.get()["m.md"], notes
+
+    def test_v2_cut_line_without_mark(self) -> None:
+        new = "PREFIX This is a very long long long long line with many thing NEW SUFFIX\n"
+        got = self.edit(LONG, b("m.md", SHORT_START, new))
+        note = "m.md:2 matched by its start, accepted for now. Next time, end a cut line with ..."
+        self.assertEqual(got, (sub(LONG, f"{SHORT_START[:-1]} with many thing", new[:-1]), [note]))
+        self.no_change(b("m.md", SHORT_START, new), "1", check=True)
+        self.no_change(b("m.md", SHORT_START, new))
+
+    def test_v2_cut_line_kept_in_replace(self) -> None:
+        text, _ = self.edit(LONG, b("m.md", f"x = 1\n{SHORT_START}", f"x = 10\n{SHORT_START}"))
+        self.assertIn("L2 is cut in SEARCH and REPLACE. Skip and capture the rest", text)
+        rest = f"{SHORT_START[:-1]}...rest\n"
+        text, _ = self.edit(LONG, b("m.md", f"x = 1\n{rest}", f"x = 10\n{rest}"))
+        self.assertEqual(text, sub(LONG, "x = 1", "x = 10"))
+
+    def test_v2_cut_line_too_short_or_twice(self) -> None:
+        text, _ = self.edit("x = 10\nz = 2\n", b("m.md", "x = 1\nz = 2\n", "x = 2\nz = 2\n"))
+        self.assertEqual(text, "chunk #1: m.md: SEARCH not found.")
+        text, _ = self.edit(LONG + LONG, b("m.md", SHORT_START, "new\n"))
+        self.assertIn("2 matches. Write the path as one of: m.md:2-2, m.md:5-5", text)
+        text, _ = self.edit(LONG + LONG, b("m.md:5-5", SHORT_START, "new\n"))
+        self.assertEqual(text, LONG + sub(LONG, f"{SHORT_START[:-1]} with many thing", "new"))
+
+
 class TestContract(Sandbox):
     def test_v2_works(self) -> None:
         for name, (chunks, want) in WORKS.items():
@@ -1159,9 +1199,10 @@ class TestContract(Sandbox):
         self.works({"s.py": src}, edit("s.py"), first)
         # The result is valid Python, so the note must say where the later end is.
         self.start({"s.py": src})
-        note = "s.py: ...body = L2-3, 2 lines, kept"
+        note = "s.py:2-3: '...body' kept 2 lines"
         later = ". Later end? 'aaah undo', use s.py:1-8"
         self.assertEqual(self.run_edit(edit("s.py"))["notes"], [note + later])
+        note += ". Wrong? 'aaah undo'"
         apply_undo()
         self.run_edit(edit("s.py:1-8"), run="2")
         self.assertEqual(self.get(), last)

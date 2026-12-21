@@ -60,7 +60,10 @@ _LAZY = re.compile(
 )
 _OPEN = ("<<<<<<< SEARCH", "<<<<<<<")
 _CLOSE = (">>>>>>> REPLACE", ">>>>>>>")
+_BAD_PATH = "aider_edit: line {}: invalid file path {!r}. Write only the file path on this line"
+_UNCLOSED = "aider_edit: unclosed chunk opened at line {}. End it with >>>>>>> REPLACE"
 DELETED = "deleted"
+MIN_CUT = 20  # characters in a SEARCH line that is cut with no '...'
 APPLIED = (
     "chunk already applied, and the file changed since. "
     "Remove the chunk; to apply it again, add a line to SEARCH"
@@ -108,6 +111,7 @@ class Chunk:
     later: str = ""  # what to do if the agent wanted a later end
     bare: list[list[str] | str] = field(default_factory=list)
     skipped: bool = False  # a bare skip that this chunk does not paste
+    cut: dict[int, str] = field(default_factory=dict)  # SEARCH lines cut with no '...'
     out: list[str] = field(default_factory=list)
 
     def error(self, text: str) -> FastEditError:
@@ -133,7 +137,7 @@ def _split_place(raw: str) -> tuple[str, tuple[int, int | None] | None]:
 def parse_chunks(blocks: object) -> list[Chunk]:
     """Parse SEARCH/REPLACE chunks with a path line above them."""
     if not isinstance(blocks, str) or not blocks.strip():
-        raise FastEditError("aider_edit: blocks is empty")
+        raise FastEditError("aider_edit: blocks is empty. Put the chunks in @blocks")
     found: list[Chunk] = []
     state = "outside"
     raw_path = ""
@@ -161,7 +165,7 @@ def parse_chunks(blocks: object) -> list[Chunk]:
             else:
                 raw_path = _clean_path(line)
                 if not raw_path:
-                    raise FastEditError(f"aider_edit: line {lineno}: invalid file path {line!r}")
+                    raise FastEditError(_BAD_PATH.format(lineno, line))
             continue
         if st in _OPEN or (st in _CLOSE and state == "search") or (st == "=======" and state == "replace"):
             raise FastEditError(
@@ -184,9 +188,9 @@ def parse_chunks(blocks: object) -> list[Chunk]:
         else:
             (search if state == "search" else replace).append(line)
     if state != "outside":
-        raise FastEditError(f"aider_edit: unclosed SEARCH/REPLACE chunk opened at line {opened}")
+        raise FastEditError(_UNCLOSED.format(opened))
     if not found:
-        raise FastEditError("aider_edit: no SEARCH/REPLACE chunks found")
+        raise FastEditError("aider_edit: no chunks. Write the path, then <<<<<<< SEARCH")
     return found
 
 
@@ -200,7 +204,7 @@ class Source:
         self.path = path
         self.label = label
         if path.exists() and not path.is_file():
-            raise FastEditError(f"{label}: path is not a regular file")
+            raise FastEditError(f"{label} is not a file. Write the path of a file")
         self.data: bytes | None = path.read_bytes() if path.exists() else None
         raw = (self.data or b"").decode("utf-8", "surrogateescape")
         self.eol = "\r\n" if "\r\n" in raw else "\n"
@@ -299,6 +303,15 @@ def _closest(lines: list[str], wanted: str, start: int = 0) -> str:
 
 def _is_ellipsis(line: str) -> bool:
     return line.strip() == "..."
+
+
+def _count(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def _file_line(place: Place, i: int) -> int:
+    """Return the file line of SEARCH line i."""
+    return next(s + d for s, part in zip(place.starts, place.parts, strict=True) for d, k in enumerate(part) if k == i)
 
 
 # ---------- one group of files ----------
@@ -426,6 +439,8 @@ class Group:
             self._fix_indent(chunk, source, free or [])
         finder = Finder(source.text, chunk.search, chunk.at)
         place, problem = self._choose(chunk, finder, free)
+        if place is None and problem is None and not has_mark and not stale:
+            finder, place, problem = self._cut_lines(chunk, source, finder, free)
         chunk.ways = [place.span] if place else [p.span for p in finder.places]
         if stale and one_of_many and (place is not None or problem is not None):
             raise chunk.error(APPLIED)
@@ -441,7 +456,29 @@ class Group:
         if finder.by_range:
             chunk.by_range = True
             chunk.equal = [p.span for p in finder.places]
+        kept = [i for i, line in chunk.cut.items() if line in chunk.replace]
+        if kept:
+            raise chunk.error(
+                f"L{_file_line(place, kept[0]) + 1} is cut in SEARCH and REPLACE. "
+                "Skip and capture the rest: end it with ...rest in both"
+            )
         chunk.place = place
+
+    @staticmethod
+    def _cut_lines(
+        chunk: Chunk, source: Source, finder: Finder, free: list[Span] | None
+    ) -> tuple[Finder, Place | None, FastEditError | None]:
+        """Match a long SEARCH line by its start, as if it ended with '...'."""
+        cut = {i: line for i, line in enumerate(chunk.search) if line not in source.text}
+        if not cut or any(len(line.strip()) < MIN_CUT for line in cut.values()):
+            return finder, None, None
+        search = [f"{ln}...{DELETED}" if i in cut else ln for i, ln in enumerate(chunk.search)]
+        other = Finder(source.text, search, chunk.at)
+        place, problem = Group._choose(chunk, other, free)
+        if place is None and problem is None:
+            return finder, None, None
+        chunk.search, chunk.cut = search, cut
+        return other, place, problem
 
     def _locate_new(self, chunk: Chunk, source: Source) -> None:
         if source.data is None:
@@ -531,8 +568,14 @@ class Group:
             for d, i in enumerate(part):
                 line, mark = source.lines[start + d], mark_of(chunk.search[i])
                 if mark and i not in place.plain and line != chunk.search[i]:
+                    if i in chunk.cut:
+                        self.notes.append(
+                            f"{chunk.label}:{start + d + 1} matched by its start, accepted for "
+                            "now. Next time, end a cut line with ..."
+                        )
+                        continue
                     rest = line[len(mark.before) :]
-                    taken.append((i, mark, rest, f"L{start + d + 1}, {len(rest)} characters"))
+                    taken.append((i, mark, rest, f"{start + d + 1}: {_count(len(rest), 'character')}"))
         marks = [
             (i, m)
             for i, ln in enumerate(chunk.search)
@@ -548,7 +591,7 @@ class Group:
                     f"'...' skips L{first + 1}-{end}, and L{real + 1} is a real '...'. "
                     "Name the skip: '...body' to paste it, '...deleted' to delete it"
                 )
-            note = f"L{first + 1}-{end}, {end - first} lines"
+            note = f"{first + 1}-{end}: {_count(end - first, 'line')}"
             taken.append((i, mark, source.lines[first:end], note))
             chunk.last_skip = note
         self._find_later_end(chunk, source, place)
@@ -577,8 +620,9 @@ class Group:
             chunk.later = f". Later end? 'aaah undo', use {chunk.label}:{place.first + 1}-{end}"
 
     def _note_skip(self, chunk: Chunk, name: str, note: str, what: str) -> None:
-        later = chunk.later if note == chunk.last_skip else ""
-        self.notes.append(f"{chunk.label}: ...{name} = {note}, {what}{later}")
+        later = chunk.later if chunk.later and note == chunk.last_skip else ". Wrong? 'aaah undo'"
+        where, count = note.split(": ", 1)
+        self.notes.append(f"{chunk.label}:{where}: '...{name}' {what} {count}{later}")
 
     def _check_overlap(self) -> None:
         errors: list[str] = []
@@ -697,7 +741,10 @@ class Group:
                 f"'...{mark.name}' holds lines that start with {kind}. "
                 "Indent the mark in the same way, or write the lines"
             )
-        self.notes.append(f"{chunk.label}: ...{mark.name}, indent {len(have)} -> {len(to)}")
+        self.notes.append(
+            f"{chunk.label}: '...{mark.name}' indented from {len(have)} to {len(to)}. "
+            "Wrong? 'aaah undo'"
+        )
         return [
             to + ln[len(have) :] if ln.strip() and ln.startswith(have) else ln for ln in lines
         ]
@@ -811,8 +858,8 @@ class Group:
                     break
                 if chunk.search:
                     self.notes.append(
-                        f"note: {chunk.label}: wrote {line.strip()!r} as plain text; "
-                        "SEARCH did not capture it"
+                        f"{chunk.label}: wrote {line.strip()!r} as text. "
+                        "To paste, capture it with '...name' in SEARCH"
                     )
         if errors:
             raise FastEditError("\n\n".join(errors))

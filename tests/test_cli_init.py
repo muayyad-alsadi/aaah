@@ -176,7 +176,7 @@ class TestInit(unittest.TestCase):
 
         from aaah.fast import run_aider_edit_batch
 
-        rule = "`...name` in SEARCH\n  and in REPLACE keeps them."
+        rule = "Skip and capture\n  them with `...name` in SEARCH, and paste them with `...name` in REPLACE."
         tpl = _templates_dir()
         sections = [ROOT / "AGENTS.md", *sorted(tpl.glob("*/agents-section.md"))]
         self.assertEqual(len(sections), 5)

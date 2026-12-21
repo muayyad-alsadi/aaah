@@ -67,7 +67,7 @@ For the end at L8, the agent has two ways:
 for 3% of 2,901 long Python functions with one last line, 0.4% with two, and 0% of the Go
 functions. The result can be valid Python, so no check finds it. The answer is a note, not
 an engine that reads code. If the same last line is there again before the next chunk, the
-note gives the path: `... = L2-3, 2 lines, deleted. Later end? 'aaah undo', use s.py:1-8`.
+note gives the path: `s.py:2-3: '...' deleted 2 lines. Later end? 'aaah undo', use s.py:1-8`.
 
 #### Listed from head to tail, applied from tail to head
 

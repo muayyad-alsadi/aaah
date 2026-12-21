@@ -39,8 +39,11 @@ list: validated before each write, checked by a second run, and undone with
 
 - MUST write the file path above each chunk. If a chunk matches more than once,
   MUST add its exact first and last line: `path:START-END`.
-- SHOULD NOT type more than 5 lines that exist already. `...name` in SEARCH
-  and in REPLACE keeps them. `...` only in SEARCH deletes them.
+- SEARCH line MUST be whole, unless it's the chunk's one unique prefix ending
+  with `...`.
+- SHOULD NOT type more than 5 lines that exist already. Skip and capture
+  them with `...name` in SEARCH, and paste them with `...name` in REPLACE.
+  A `...` in SEARCH that REPLACE does not paste deletes what it skips.
 
 **JSONL**
 
