@@ -55,12 +55,15 @@ def _construct_ansible_tag(loader: yaml.SafeLoader, _suffix: str, node: yaml.Nod
 _YamlCheckLoader.add_multi_constructor("!", _construct_ansible_tag)
 
 
+_GO_FIX = "Install Go, then send the task again"
+
+
 def ensure_go_binary(src_go: Path, name: str) -> Path:
     """Compile and cache a bundled Go helper binary under XDG_CACHE_HOME."""
     try:
         src_bytes = src_go.read_bytes()
     except OSError as exc:
-        raise FastEditError(f"cannot read {src_go}: {exc}") from exc
+        raise FastEditError(f"cannot read {src_go}: {exc}. {_GO_FIX}") from exc
     digest = hashlib.sha256(
         src_bytes + b"\0" + sys.platform.encode("utf-8")
     ).hexdigest()[:12]
@@ -84,7 +87,7 @@ def ensure_go_binary(src_go: Path, name: str) -> Path:
         )
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout).strip()
-            raise FastEditError(f"failed to build {name}: {detail}")
+            raise FastEditError(f"failed to build {name}: {detail}. {_GO_FIX}")
         tmp_path.chmod(0o755)
         tmp_path.replace(target)
         built = True
@@ -208,7 +211,7 @@ def _default_validator(suffix: str) -> str | None:
 
 def _run_external_validator(tmp_path: Path, validate: str, raw_path: str) -> None:
     if "%s" not in validate:
-        raise FastEditError(f"{raw_path}: validate command must include %s")
+        raise FastEditError(f"{raw_path}: validate command must include %s. Add %s where the path goes")
     cmd = [
         str(tmp_path) if part == "%s" else part.replace("%s", str(tmp_path))
         for part in shlex.split(validate)
@@ -565,7 +568,7 @@ def _load_edit_bytes(
     else:
         raise FastEditError(f"{raw_path}: provide either old/new or old_text/new_text")
     if not old:
-        raise FastEditError(f"{raw_path}: the old text ({label}) is empty")
+        raise FastEditError(f"{raw_path}: the old text ({label}) is empty. Write the text to change")
     validate = edit.get("validate")
     if validate is not None and not isinstance(validate, str | bool):
         raise FastEditError(f"{raw_path}: validate must be a string or bool")
@@ -697,7 +700,8 @@ def _repaired_or_error(
                 "if this edit is done, remove it from the batch)"
             )
     raise _NotFoundError(
-        f"{raw_path}: the old text ({label}) is there 0 times; it must be there once{hint}"
+        f"{raw_path}: the old text ({label}) is there 0 times; it must be there once. "
+        f"Copy it from the file{hint}"
     )
 
 
@@ -815,7 +819,9 @@ def run_text_replace_batch(
     atomic=False for per-file commits.
     """
     if mode not in ("check", "apply") or not isinstance(edits, list):
-        raise FastEditError("text_replace: invalid batch mode or edits list")
+        raise FastEditError(
+            "text_replace: invalid batch mode or edits list. edits is a list of {path, old, new}"
+        )
 
     order: list[Path] = []
     by_file: dict[Path, list[tuple[int, str, bytes, bytes, str, str | bool | None, bool]]] = {}

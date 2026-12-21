@@ -95,7 +95,7 @@ def _templates_dir() -> Path:
     for candidate in (HERE / "templates", HERE.parent / "docs" / "templates"):
         if candidate.is_dir():
             return candidate
-    sys.exit("aaah: templates directory not found")
+    sys.exit("aaah: templates directory not found. Reinstall aaah")
 
 
 def _configure_env() -> None:
@@ -310,7 +310,11 @@ def _check_golang_tools(ast: bool = True) -> None:
             print(f"Installing {name} ({pkg})...")
             proc = subprocess.run(["go", "install", pkg], env=install_env, check=False)
             if proc.returncode != 0:
-                print(f"aaah: failed to install {name} (exit {proc.returncode})", file=sys.stderr)
+                print(
+                    f"aaah: failed to install {name} (exit {proc.returncode}). "
+                    f"Install it by hand: go install {pkg}",
+                    file=sys.stderr,
+                )
         path_entries = os.environ.get("PATH", "").split(os.pathsep)
         if gobin not in path_entries:
             print(f"Add {gobin} to your PATH so aaah can find the installed tools.")
@@ -463,7 +467,7 @@ def _render_init_docs(langs: list[str], ast: bool = True) -> tuple[str, str]:
     core_agents = core_dir / "agents-section.md"
     core_ansible = core_dir / "ansible.md"
     if not core_agents.is_file() or not core_ansible.is_file():
-        sys.exit(f"aaah: missing core templates under {core_dir}")
+        sys.exit(f"aaah: missing core templates under {core_dir}. Reinstall aaah")
 
     has_restructure = ast and any(lang in ("python", "golang") for lang in langs)
     if has_restructure:
@@ -491,7 +495,7 @@ def _render_init_docs(langs: list[str], ast: bool = True) -> tuple[str, str]:
         aider_f = ldir / "aider-example.md"
         for req in (tasks_f, ex_f, guide_f, aider_f):
             if not req.is_file():
-                sys.exit(f"aaah: missing template {req}")
+                sys.exit(f"aaah: missing template {req}. Reinstall aaah")
         ast_tasks_parts.append(tasks_f.read_text(encoding="utf-8").rstrip("\n"))
         ast_example_parts.append(ex_f.read_text(encoding="utf-8").rstrip("\n"))
         ast_guide_parts.append(guide_f.read_text(encoding="utf-8").rstrip("\n"))
@@ -916,6 +920,8 @@ def _parse_positive_int(raw: str, flag: str) -> int:
 
 
 _BLOCK_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_JSONL_FIX = "One JSON object per line; long text in <<< @name"
+_OBJECT_FIX = 'Write {"module": {...}}'
 
 
 def _no_block(ref: object, blocks: dict[str, str]) -> str:
@@ -937,7 +943,7 @@ def _resolve_at_keys(node: Any, blocks: dict[str, str]) -> None:
         if isinstance(key, str) and key.startswith("@") and len(key) > 1:
             target = key[1:]
             if target in node:
-                sys.exit(f"aaah: cannot set both {target} and {key}")
+                sys.exit(f"aaah: cannot set both {target} and {key}. Remove one of them")
             raw_ref = node.pop(key)
             if not isinstance(raw_ref, str):
                 sys.exit(_no_block(raw_ref, blocks))
@@ -955,7 +961,7 @@ def _jsonl_parse_error(lineno: int, stripped: str, exc: json.JSONDecodeError) ->
     prefix = "..." if lo > 0 else ""
     suffix = "..." if hi < len(stripped) else ""
     sys.exit(
-        f"aaah: invalid JSONL on line {lineno}: {exc}\n"
+        f"aaah: invalid JSONL on line {lineno}: {exc}. {_JSONL_FIX}\n"
         f"  near: {prefix}{stripped[lo:hi]}{suffix}"
     )
 
@@ -978,7 +984,7 @@ def _parse_jsonl_multiline(
         stripped = raw.strip()
         if stripped.startswith("<<< @"):
             sys.exit(
-                f"aaah: invalid JSONL on line {start_line}: unterminated multi-line JSON object before raw block on line {index + 1}\n"
+                f"aaah: invalid JSONL on line {start_line}: unterminated multi-line JSON object before raw block on line {index + 1}. Close it, or write it on one line\n"
                 f"  near: {first_raw.strip()[:80]}"
             )
         index += 1
@@ -986,7 +992,7 @@ def _parse_jsonl_multiline(
         total += len(raw)
         if len(buf) > _PRETTY_JSON_MAX_LINES or total > _PRETTY_JSON_MAX_CHARS:
             sys.exit(
-                f"aaah: invalid JSONL on line {start_line}: multi-line JSON object exceeds {_PRETTY_JSON_MAX_LINES} lines or {_PRETTY_JSON_MAX_CHARS} bytes\n"
+                f"aaah: invalid JSONL on line {start_line}: multi-line JSON object exceeds {_PRETTY_JSON_MAX_LINES} lines or {_PRETTY_JSON_MAX_CHARS} bytes. Move long text to <<< @name\n"
                 f"  near: {first_raw.strip()[:80]}"
             )
         text = "".join(buf)
@@ -995,15 +1001,15 @@ def _parse_jsonl_multiline(
         except json.JSONDecodeError as exc:
             if exc.msg == "Extra data":
                 sys.exit(
-                    f"aaah: invalid JSONL on line {start_line}: {exc}\n"
+                    f"aaah: invalid JSONL on line {start_line}: {exc}. {_JSONL_FIX}\n"
                     f"  near: {text.strip()[:120]}"
                 )
             continue
         if not isinstance(obj, dict):
-            sys.exit(f"aaah: invalid JSONL on line {start_line}: expected JSON object")
+            sys.exit(f"aaah: invalid JSONL on line {start_line}: expected JSON object. {_OBJECT_FIX}")
         return obj, index
     sys.exit(
-        f"aaah: invalid JSONL on line {start_line}: unterminated multi-line JSON object ({first_exc.msg})\n"
+        f"aaah: invalid JSONL on line {start_line}: unterminated multi-line JSON object ({first_exc.msg}). Close it, or write it on one line\n"
         f"  near: {first_raw.strip()[:80]}"
     )
 
@@ -1144,9 +1150,12 @@ def _parse_jsonl(source: str) -> list[dict[str, Any]]:
         if stripped.startswith("<<< @"):
             name = stripped[5:].strip()
             if not _BLOCK_NAME_RE.match(name):
-                sys.exit(f"aaah: invalid block name on line {lineno}: {stripped!r}")
+                sys.exit(
+                    f"aaah: invalid block name on line {lineno}: {stripped!r}. "
+                    "Use letters, digits, _, . and -"
+                )
             if name in blocks:
-                sys.exit(f"aaah: duplicate block @{name} on line {lineno}")
+                sys.exit(f"aaah: duplicate block @{name} on line {lineno}. Use another name")
             block_name = name
             block_start = lineno
             block_buf = []
@@ -1159,10 +1168,13 @@ def _parse_jsonl(source: str) -> list[dict[str, Any]]:
             else:
                 _jsonl_parse_error(lineno, stripped, exc)
         if not isinstance(obj, dict):
-            sys.exit(f"aaah: invalid JSONL on line {lineno}: expected JSON object")
+            sys.exit(f"aaah: invalid JSONL on line {lineno}: expected JSON object. {_OBJECT_FIX}")
         items.append(obj)
     if block_name is not None:
-        sys.exit(f"aaah: unclosed block @{block_name} (started on line {block_start})")
+        sys.exit(
+            f"aaah: unclosed block @{block_name} (started on line {block_start}). "
+            f"End it with >>> @{block_name}"
+        )
     _resolve_at_keys(items, blocks)
     return items
 
@@ -1407,7 +1419,7 @@ def main(argv: list[str], *, stdin_bytes: bytes | None = None) -> None:
             if not last_file.is_file() and last_file.with_suffix(".yml").is_file():
                 last_file = last_file.with_suffix(".yml")
             if not last_file.is_file():
-                sys.exit(f"aaah --retry: no saved failed batch ({last_file})")
+                sys.exit(f"aaah --retry: no saved failed batch ({last_file}). Send the tasks again")
             saved_meta: dict[str, Any] = {}
             if last_meta.is_file():
                 saved_meta = json.loads(last_meta.read_text(encoding="utf-8"))
@@ -1449,7 +1461,7 @@ def main(argv: list[str], *, stdin_bytes: bytes | None = None) -> None:
                     sys.exit("aaah: give tasks on stdin, or a playbook file")
                 stdin_source = sys.stdin.read()
             if not stdin_source.strip():
-                sys.exit("aaah: no tasks on stdin")
+                sys.exit("aaah: no tasks on stdin. Send JSONL tasks on stdin")
             patch(
                 stdin_source,
                 start_from=start_from,
