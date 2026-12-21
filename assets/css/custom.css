@@ -226,6 +226,23 @@ main li code {
   color: #0d1314;
 }
 
+/* Non-interactive command display (e.g. agent-run step) */
+.aaah-code-display {
+  border-radius: 0.5rem;
+  border: 1px dashed var(--color-border);
+  background: var(--color-light);
+  padding: 0.4rem 0.75rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.875rem;
+  color: var(--color-text-light);
+}
+
+.dark .aaah-code-display {
+  border-color: var(--color-darkmode-border);
+  background: var(--color-darkmode-light);
+  color: var(--color-darkmode-text-light);
+}
+
 /* Copyable command pills */
 .aaah-copy-cmd {
   display: inline-flex;
