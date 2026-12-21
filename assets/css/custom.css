@@ -92,6 +92,32 @@ footer .social-icons li a:hover {
   color: var(--color-text-dark);
 }
 
+/* Inline links inside body copy, cards, and FAQ */
+main p a:not(.btn),
+main li a:not(.btn) {
+  color: var(--color-primary);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1.5px;
+  transition: color 150ms ease;
+}
+
+main p a:not(.btn):hover,
+main li a:not(.btn):hover {
+  color: color-mix(in srgb, var(--color-primary) 75%, #000000);
+}
+
+.dark main p a:not(.btn),
+.dark main li a:not(.btn) {
+  color: var(--color-darkmode-primary);
+}
+
+.dark main p a:not(.btn):hover,
+.dark main li a:not(.btn):hover {
+  color: var(--color-darkmode-accent);
+}
+
 /* Inline code inside body copy and cards */
 main p code,
 main li code {
