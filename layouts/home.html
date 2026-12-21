@@ -1,49 +1,62 @@
 {{ define "main" }}
-  <!-- Hero -->
-  {{ with .Params.banner }}
+  <!-- Hero Well -->
+  {{ with .Params.hero }}
     {{ $heroLogo := resources.Get "images/logo.png" }}
     {{ $heroLogoDark := resources.Get "images/logo-dark.png" }}
-    <section class="aaah-hero section pt-12 pb-16 lg:pt-16 lg:pb-24">
-      <svg class="aaah-hero-grid" aria-hidden="true">
-        <defs>
-          <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
-            <path d="M 40 0 L 0 0 0 40" class="c-grid" fill="none" stroke-width="0.5"></path>
-            <circle cx="0" cy="0" r="1.4" class="c-grid-dot"></circle>
-          </pattern>
-        </defs>
-        <rect width="100%" height="100%" fill="url(#grid)"></rect>
-      </svg>
+    <section class="pt-8 pb-6 lg:pt-12 lg:pb-10">
       <div class="container">
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-          <div class="lg:col-span-6">
-            <div class="mb-5 flex flex-wrap items-center gap-4">
-              {{ with $heroLogo }}
-                {{ $img := .Resize "220x webp" }}
-                <img
-                  src="{{ $img.RelPermalink }}"
-                  alt="Aaah logo"
-                  width="96"
-                  height="83"
-                  class="aaah-hero-logo dark:hidden" />
-              {{ end }}
-              {{ with $heroLogoDark }}
-                {{ $imgDark := .Resize "220x webp" }}
-                <img
-                  src="{{ $imgDark.RelPermalink }}"
-                  alt="Aaah logo"
-                  width="96"
-                  height="83"
-                  class="aaah-hero-logo hidden dark:block" />
-              {{ end }}
-              <h1 class="mb-0 text-h3 lg:text-h1 leading-tight tracking-tight">
+        <div class="aaah-hero-well">
+          <svg class="aaah-hero-grid" aria-hidden="true">
+            <defs>
+              <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+                <path d="M 40 0 L 0 0 0 40" class="c-grid" fill="none" stroke-width="0.5"></path>
+                <circle cx="0" cy="0" r="1.4" class="c-grid-dot"></circle>
+              </pattern>
+            </defs>
+            <rect width="100%" height="100%" fill="url(#grid)"></rect>
+          </svg>
+          <div class="aaah-hero-well-inner grid grid-cols-1 md:grid-cols-12 gap-8 items-center">
+            <div class="md:col-span-7 text-center md:text-left">
+              <h1 class="mb-0 aaah-hero-title leading-none tracking-tight">
                 {{ .title | markdownify }}
               </h1>
             </div>
-            {{ with .subtitle }}
-              <p class="mb-4 text-xl font-bold text-text-dark dark:text-darkmode-text-dark leading-snug">
-                {{ . | markdownify }}
-              </p>
-            {{ end }}
+            <div class="md:col-span-5 flex justify-center md:justify-end">
+              {{ with $heroLogo }}
+                {{ $img := .Resize "440x webp" }}
+                <img
+                  src="{{ $img.RelPermalink }}"
+                  alt="Aaah logo"
+                  width="220"
+                  height="189"
+                  class="aaah-hero-logo dark:hidden" />
+              {{ end }}
+              {{ with $heroLogoDark }}
+                {{ $imgDark := .Resize "440x webp" }}
+                <img
+                  src="{{ $imgDark.RelPermalink }}"
+                  alt="Aaah logo"
+                  width="220"
+                  height="189"
+                  class="aaah-hero-logo hidden dark:block" />
+              {{ end }}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  {{ end }}
+  <!-- /Hero Well -->
+
+  <!-- Intro + Terminal -->
+  {{ with .Params.banner }}
+    <section class="section-sm pt-8 pb-14 lg:pt-12 lg:pb-20">
+      <div class="container">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+          <div class="lg:col-span-6">
+            <h2 class="mb-5 text-h3 lg:text-h1 leading-tight tracking-tight">
+              {{ .title | markdownify }}
+            </h2>
             <p class="mb-6 text-lg leading-relaxed max-w-[60ch]">
               {{ .content | markdownify }}
             </p>

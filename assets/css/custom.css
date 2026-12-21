@@ -4,20 +4,34 @@
   scroll-margin-top: 5.5rem;
 }
 
-/* Hero dot-and-grid SVG background */
-.aaah-hero {
+/* Hero well with dot-and-grid SVG background */
+.aaah-hero-well {
   position: relative;
   overflow: hidden;
-  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 55%, transparent);
+  border-radius: 1rem;
+  border: 1px solid var(--color-border);
+  background: var(--color-light);
+  padding: 2.5rem 2rem;
 }
 
-.dark .aaah-hero {
-  border-bottom-color: var(--color-darkmode-border);
+@media (min-width: 1024px) {
+  .aaah-hero-well {
+    padding: 3.5rem 4rem;
+  }
 }
 
-.aaah-hero > .container {
+.dark .aaah-hero-well {
+  border-color: var(--color-darkmode-border);
+  background: var(--color-darkmode-light);
+}
+
+.aaah-hero-well-inner {
   position: relative;
   z-index: 1;
+}
+
+.aaah-hero-title {
+  font-size: clamp(2.25rem, 4.5vw, 3.75rem);
 }
 
 .aaah-hero-grid {
@@ -26,35 +40,33 @@
   width: 100%;
   height: 100%;
   pointer-events: none;
-  mask-image: radial-gradient(ellipse 90% 80% at 50% 45%, #000 50%, transparent 100%);
-  -webkit-mask-image: radial-gradient(ellipse 90% 80% at 50% 45%, #000 50%, transparent 100%);
 }
 
 .c-grid {
-  stroke: color-mix(in srgb, var(--color-primary) 14%, transparent);
+  stroke: color-mix(in srgb, var(--color-primary) 15%, transparent);
 }
 
 .c-grid-dot {
-  fill: color-mix(in srgb, var(--color-primary) 34%, transparent);
+  fill: color-mix(in srgb, var(--color-primary) 36%, transparent);
 }
 
 .dark .c-grid {
-  stroke: color-mix(in srgb, var(--color-darkmode-primary) 16%, transparent);
+  stroke: color-mix(in srgb, var(--color-darkmode-primary) 18%, transparent);
 }
 
 .dark .c-grid-dot {
-  fill: color-mix(in srgb, var(--color-darkmode-primary) 40%, transparent);
+  fill: color-mix(in srgb, var(--color-darkmode-primary) 42%, transparent);
 }
 
 .aaah-hero-logo {
-  width: 84px;
+  width: 170px;
   height: auto;
   flex-shrink: 0;
 }
 
 @media (min-width: 1024px) {
   .aaah-hero-logo {
-    width: 96px;
+    width: 220px;
   }
 }
 
