@@ -346,6 +346,43 @@ per operation:
 - Automatic `--check` and pre-write validation without advertising bypass flags
   (`--no-verify`, `validate: false`) that tempt agents to skip checks on error.
 
+## FAQ
+
+### Do I need to learn how to write Ansible playbooks?
+
+No. `aaah` is built for coding agents, not for you to hand-write playbooks.
+Frontier models already know Ansible tasks, so your agent writes the JSONL
+batches automatically while you review normal git diffs.
+
+### Do I need root access or `sudo` to run `pip install aaah`?
+
+No. User-level installation works cleanly without `sudo`. Outside a virtual
+environment, `pip` auto-detects `--user`; inside one, it installs into your
+active environment.
+
+### What does `pip install aaah` change on my system?
+
+It installs the `aaah` CLI into your user `PATH` (typically
+`~/.local/bin/aaah`) alongside its Python package. It adds no agent skill
+bloat, installs no hooks, and never runs the CLI automatically.
+
+### What happens when I run `aaah --init` in my repository?
+
+It adds one isolated `aaah` section to your `AGENTS.md` (and creates
+`docs/agents/ansible.md` for reference). Nothing is committed automatically —
+review the changes with `git diff` and commit them when ready.
+
+### What happens if I run `aaah --init` twice in the same repository?
+
+`aaah --init` is idempotent. Running it again updates the existing `aaah`
+section in `AGENTS.md` in place to the latest template. The section will never
+appear twice, and the rest of your `AGENTS.md` stays untouched.
+
+### How do I update `aaah` to the latest version?
+
+Run `pip install --upgrade --no-cache-dir aaah`, then re-run `aaah --init` in
+your repository to update the `AGENTS.md` section to the latest template.
+
 ## Docs & References
 
 - [docs/rationale.md](docs/rationale.md): problem statement, research
