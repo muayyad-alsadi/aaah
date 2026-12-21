@@ -249,3 +249,100 @@ main li code {
 .aaah-copy-cmd[data-copied="true"] .aaah-copy-status {
   opacity: 1;
 }
+
+/* Real-world evaluation tables */
+.aaah-eval-table {
+  border-collapse: collapse;
+}
+
+.aaah-eval-table th,
+.aaah-eval-table td {
+  border-bottom: 1px solid var(--color-border);
+  padding: 0.55rem 0.65rem;
+  vertical-align: top;
+}
+
+.dark .aaah-eval-table th,
+.dark .aaah-eval-table td {
+  border-bottom-color: var(--color-darkmode-border);
+}
+
+.aaah-eval-table thead th {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--color-text-light);
+}
+
+.dark .aaah-eval-table thead th {
+  color: var(--color-darkmode-text-light);
+}
+
+.aaah-eval-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+/* FAQ accordion (native details/summary, zero JS) */
+.aaah-faq {
+  border-radius: 0.875rem;
+  border: 1px solid var(--color-border);
+  background: var(--color-light);
+  transition: border-color 150ms ease;
+}
+
+.aaah-faq:hover,
+.aaah-faq[open] {
+  border-color: var(--color-accent);
+}
+
+.dark .aaah-faq {
+  border-color: var(--color-darkmode-border);
+  background: var(--color-darkmode-light);
+}
+
+.dark .aaah-faq:hover,
+.dark .aaah-faq[open] {
+  border-color: var(--color-darkmode-primary);
+}
+
+.aaah-faq summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 1.15rem 1.4rem;
+  font-weight: 700;
+  color: var(--color-text-dark);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.dark .aaah-faq summary {
+  color: var(--color-darkmode-text-dark);
+}
+
+.aaah-faq summary::-webkit-details-marker {
+  display: none;
+}
+
+.aaah-faq summary::after {
+  content: "+";
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--color-primary);
+  flex-shrink: 0;
+}
+
+.dark .aaah-faq summary::after {
+  color: var(--color-darkmode-primary);
+}
+
+.aaah-faq[open] summary::after {
+  content: "−";
+}
+
+.aaah-faq-body {
+  padding: 0 1.4rem 1.2rem;
+}

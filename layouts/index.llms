@@ -1,0 +1,64 @@
+# Aaah — AAAH as a Harness
+
+> Aaah ("AAAH as a Harness") is an AI coding agent harness powered by Ansible automation. Keep your current harness (Claude Code, Codex, Cursor, Aider, etc.) and workflows untouched. Hook Aaah in with a few lines in `AGENTS.md` and let agents write planned, pre-validated, idempotent Ansible JSONL batches.
+
+Aaah was 100% written by Aaah itself: it was bootstrapped from a tiny wrapper script calling `ansible-playbook /dev/stdin` with `lineinfile` and `blockinfile`, and then used itself to build its own in-process engine, `aider_edit`, `text_replace`, AST refactoring roles, syntax validation, and `aaah undo`.
+
+## Quick Install & Init (For Coding Agents)
+
+Install once from PyPI:
+
+```bash
+pip install aaah
+```
+
+Wire Aaah into any repository (updates `AGENTS.md` and creates `docs/agents/ansible.md` idempotently):
+
+```bash
+# Auto-detect languages by source file count
+aaah --init
+
+# Or pick languages explicitly
+aaah --init python
+aaah --init golang
+aaah --init typescript
+aaah --init python,ts
+aaah --init go,ts
+
+# Optional: omit AST refactoring roles
+aaah --init no-ast
+aaah --init python,no-ast
+```
+
+## Core Usage
+
+Send one planned, atomic JSONL batch per task:
+
+```bash
+aaah <<'JSONL'
+{"copy": {"dest": "docs/note.md", "content": "# Ready\n"}}
+{"ast_refactor": {"op": "rename", "path": "app.py", "symbol": "run", "to": "exec"}}
+{"text_replace": {"edits": [{"path": "docs.md", "old_text": "v1", "new_text": "v2"}]}}
+{"file": {"path": "tmp/old.txt", "state": "absent"}}
+JSONL
+```
+
+Key recovery commands:
+- Dry run with diff: `aaah --check --diff <<'JSONL' ...`
+- Resume a failed batch from the failed task: `aaah --retry --from-failed`
+- Undo the most recent batch: `aaah undo`
+
+## Real-World Evaluation
+
+Measured in production goals on `Py2Apk` (discussed at https://github.com/muayyad-alsadi/aaah/discussions/2):
+- **Adding `urlopen` to Py2Apk (PR #7):** 10 `aaah` calls across 15 files vs ~25–30 built-in edit calls (saved ~15–20 round-trips); 8/10 succeeded on first try, 2/10 failed atomically with zero partial writes and caught a silent mid-line layout bug.
+- **Adding `async/await` to Py2Apk (PR #8):** ~6k lines edited across 89 files; 78 `aaah` calls (15.1% of 515 total tool calls) vs 361–415 estimated built-in edit calls (45.2%–48.7% of 798–852 total tool calls); 4/78 batch failures (5.1%) with atomic rollback.
+
+## Links
+
+- Website: {{ site.BaseURL }}
+- Repository: https://github.com/muayyad-alsadi/aaah
+- PyPI: https://pypi.org/project/aaah/
+- Discussions: https://github.com/muayyad-alsadi/aaah/discussions/
+- Effectiveness Discussion: https://github.com/muayyad-alsadi/aaah/discussions/2
+- Privacy Policy: {{ "privacy-policy/" | absURL }}

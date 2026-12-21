@@ -3,6 +3,7 @@ baseURL = "https://muayyad-alsadi.github.io/aaah/"
 title = "Aaah — AAAH as a Harness"
 theme = "hugoplate"
 disableHugoGeneratorInject = true
+enableRobotsTXT = true
 timeZone = "UTC"
 summaryLength = 15
 disableLanguages = []

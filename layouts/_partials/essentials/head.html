@@ -5,6 +5,10 @@
   name="viewport"
   content="width=device-width, initial-scale=1, maximum-scale=5" />
 
+<!-- canonical & LLM discovery -->
+<link rel="canonical" href="{{ .Permalink }}" />
+<link rel="alternate" type="text/plain" title="LLMs.txt" href="{{ "llms.txt" | absURL }}" />
+
 <!-- favicon -->
 {{ partialCached "favicon" . }}
 
@@ -15,6 +19,59 @@
 
 <!-- opengraph and twitter card -->
 {{ partial "basic-seo.html" . }}
+
+<!-- Schema.org JSON-LD (SEO / AEO / LLMO) -->
+{{ if .IsHome }}
+  {{ $faqEntities := slice }}
+  {{ with .Params.faq.items }}
+    {{ range . }}
+      {{ $faqEntities = $faqEntities | append (dict
+        "@type" "Question"
+        "name" .question
+        "acceptedAnswer" (dict
+          "@type" "Answer"
+          "text" .answer_plain
+        )
+      ) }}
+    {{ end }}
+  {{ end }}
+  {{ $graph := slice
+    (dict
+      "@type" "WebSite"
+      "@id" (printf "%s#website" site.BaseURL)
+      "name" site.Title
+      "url" site.BaseURL
+      "description" site.Params.metadata.description
+    )
+    (dict
+      "@type" "SoftwareApplication"
+      "@id" (printf "%s#software" site.BaseURL)
+      "name" "Aaah"
+      "alternateName" "AAAH as a Harness"
+      "description" site.Params.metadata.description
+      "url" site.BaseURL
+      "applicationCategory" "DeveloperApplication"
+      "operatingSystem" "Linux, macOS, Windows"
+      "softwareRequirements" "Python 3, ansible-core"
+      "installUrl" "https://pypi.org/project/aaah/"
+      "downloadUrl" "https://pypi.org/project/aaah/"
+      "codeRepository" "https://github.com/muayyad-alsadi/aaah"
+      "discussionUrl" "https://github.com/muayyad-alsadi/aaah/discussions/"
+      "offers" (dict
+        "@type" "Offer"
+        "price" "0"
+        "priceCurrency" "USD"
+      )
+    )
+    (dict
+      "@type" "FAQPage"
+      "@id" (printf "%s#faq" site.BaseURL)
+      "mainEntity" $faqEntities
+    )
+  }}
+  {{ $ld := dict "@context" "https://schema.org" "@graph" $graph }}
+  <script type="application/ld+json">{{ $ld | jsonify (dict "indent" "  ") | safeJS }}</script>
+{{ end }}
 
 <!-- search index -->
 {{ partial "search-index.html" . }}

@@ -2,24 +2,29 @@
 
 # main menu
 [[main]]
-name = "Home"
-url = "/"
-weight = 1
-
-[[main]]
 name = "Why Aaah"
 url = "/#why-aaah"
-weight = 2
+weight = 1
 
 [[main]]
 name = "Quick Start"
 url = "/#quick-start"
+weight = 2
+
+[[main]]
+name = "Evaluation"
+url = "/#real-world-evaluation"
 weight = 3
 
 [[main]]
-name = "How It Works"
-url = "/#how-it-works"
+name = "FAQ"
+url = "/#faq"
 weight = 4
+
+[[main]]
+name = "Discussions"
+url = "https://github.com/muayyad-alsadi/aaah/discussions/"
+weight = 5
 
 # footer menu
 [[footer]]
@@ -33,16 +38,36 @@ url = "/#quick-start"
 weight = 2
 
 [[footer]]
+name = "Evaluation"
+url = "/#real-world-evaluation"
+weight = 3
+
+[[footer]]
+name = "FAQ"
+url = "/#faq"
+weight = 4
+
+[[footer]]
+name = "Discussions"
+url = "https://github.com/muayyad-alsadi/aaah/discussions/"
+weight = 5
+
+[[footer]]
 name = "GitHub"
 url = "https://github.com/muayyad-alsadi/aaah"
-weight = 3
+weight = 6
 
 [[footer]]
 name = "PyPI"
 url = "https://pypi.org/project/aaah/"
-weight = 4
+weight = 7
+
+[[footer]]
+name = "llms.txt"
+url = "/llms.txt"
+weight = 8
 
 [[footer]]
 name = "Privacy Policy"
 url = "/privacy-policy/"
-weight = 5
+weight = 9

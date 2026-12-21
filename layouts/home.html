@@ -100,6 +100,39 @@ JSONL
   {{ end }}
   <!-- /Why Aaah -->
 
+  <!-- Bootstrapped by Aaah -->
+  {{ with .Params.bootstrap }}
+    <section id="built-with-aaah" class="section-sm aaah-anchor">
+      <div class="container">
+        <div class="aaah-card px-6 py-8 md:px-10 md:py-10">
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            <div class="lg:col-span-7">
+              <h2 class="h3 mb-3">{{ .title | markdownify }}</h2>
+              <p class="mb-4 text-base leading-relaxed">{{ .content | markdownify }}</p>
+              <p class="mb-0 text-sm leading-relaxed">{{ .detail | markdownify }}</p>
+            </div>
+            <div class="lg:col-span-5">
+              <div class="aaah-terminal">
+                <div class="aaah-terminal-bar">
+                  <span>bootstrap origin</span>
+                  <span>100% self-hosted</span>
+                </div>
+                <pre><code><span class="tok-cmd"># Day 1: tiny wrapper around Ansible</span>
+ansible-playbook /dev/stdin
+  - lineinfile
+  - blockinfile
+
+<span class="tok-cmd"># Today: Aaah builds Aaah</span>
+<span class="tok-ok">100% written using aaah batches</span></code></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  {{ end }}
+  <!-- /Bootstrapped by Aaah -->
+
   <!-- Quick Start -->
   {{ with .Params.quickstart }}
     <section id="quick-start" class="section-sm aaah-anchor">
@@ -136,6 +169,72 @@ JSONL
   {{ end }}
   <!-- /Quick Start -->
 
+  <!-- Real-World Evaluation -->
+  {{ with .Params.evaluation }}
+    <section id="real-world-evaluation" class="section-sm aaah-anchor">
+      <div class="container">
+        <div class="mx-auto mb-10 max-w-3xl text-center">
+          <h2 class="mb-3">{{ .title | markdownify }}</h2>
+          <p class="text-lg mb-4">{{ .subtitle | markdownify }}</p>
+          <div class="flex flex-wrap justify-center gap-3">
+            <a
+              class="btn btn-outline-primary btn-sm"
+              href="{{ .discussion_url }}"
+              target="_blank"
+              rel="noopener">
+              {{ .discussion_label }}
+            </a>
+            <a
+              class="btn btn-outline-primary btn-sm"
+              href="{{ .all_discussions_url }}"
+              target="_blank"
+              rel="noopener">
+              {{ .all_discussions_label }}
+            </a>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-8">
+          {{ range .cases }}
+            <div class="aaah-card flex flex-col">
+              <div class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                <h3 class="h4 mb-0">{{ .title | markdownify }}</h3>
+                <a
+                  class="text-sm font-semibold text-primary dark:text-darkmode-primary underline underline-offset-4"
+                  href="{{ .pr_url }}"
+                  target="_blank"
+                  rel="noopener">
+                  {{ .pr_label }}
+                </a>
+              </div>
+              <p class="mb-5 text-sm leading-relaxed">{{ .summary | markdownify }}</p>
+              <div class="overflow-x-auto mt-auto">
+                <table class="aaah-eval-table w-full text-left text-sm">
+                  <thead>
+                    <tr>
+                      <th>Metric</th>
+                      <th>Aaah</th>
+                      <th>Typical Edit Tool</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {{ range .rows }}
+                      <tr>
+                        <td>{{ .metric }}</td>
+                        <td><strong>{{ .aaah }}</strong></td>
+                        <td>{{ .baseline }}</td>
+                      </tr>
+                    {{ end }}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          {{ end }}
+        </div>
+      </div>
+    </section>
+  {{ end }}
+  <!-- /Real-World Evaluation -->
+
   <!-- How It Works -->
   {{ with .Params.highlights }}
     <section id="how-it-works" class="section-sm aaah-anchor">
@@ -160,6 +259,29 @@ JSONL
     </section>
   {{ end }}
   <!-- /How It Works -->
+
+  <!-- FAQ -->
+  {{ with .Params.faq }}
+    <section id="faq" class="section-sm aaah-anchor">
+      <div class="container">
+        <div class="mx-auto mb-10 max-w-2xl text-center">
+          <h2 class="mb-3">{{ .title | markdownify }}</h2>
+          <p class="text-lg">{{ .subtitle | markdownify }}</p>
+        </div>
+        <div class="mx-auto max-w-3xl space-y-4">
+          {{ range .items }}
+            <details class="aaah-faq">
+              <summary>{{ .question }}</summary>
+              <div class="aaah-faq-body">
+                <p class="mb-0 text-sm leading-relaxed">{{ .answer | markdownify }}</p>
+              </div>
+            </details>
+          {{ end }}
+        </div>
+      </div>
+    </section>
+  {{ end }}
+  <!-- /FAQ -->
 
   <!-- Call to action -->
   {{ partial "call-to-action" . }}
