@@ -208,9 +208,9 @@ class TestInit(unittest.TestCase):
         from aaah.fast import run_aider_edit_batch
 
         rule = (
-            "Use `...name` in SEARCH\n"
-            "  to capture and paste `...name` in REPLACE (omitting a named capture is an\n"
-            "  error). Use bare `...` or `...deleted` in SEARCH to delete skipped lines."
+            "  - `...name` in SEARCH -> capture; MUST paste `...name` in REPLACE (chunk-local,\n"
+            "    or cross-chunk move).\n"
+            "  - `...` or `...deleted` in SEARCH -> delete skipped lines (omit in REPLACE)."
         )
         tpl = _templates_dir()
         sections = [ROOT / "AGENTS.md", *sorted(tpl.glob("*/agents-section.md"))]

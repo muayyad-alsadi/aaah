@@ -36,16 +36,14 @@ and undone with `aaah undo`. `sed` and scripts do none of this.
 - New file: `copy`. Delete: `file` with `"state": "absent"`.
 - `autofix: true` fixes the imports (Python, Go) or formats the file (JS/TS).
 
-**`aider_edit`**
+**`aider_edit`** (compact replacement for unified diff, disjoint chunks, optional skip or skip-and-capture)
 
-- MUST write the file path above each chunk. If a chunk matches more than once,
-  add a limiting range `path:START-END` that contains one match (or its exact
-  first and last line).
-- SEARCH line MUST be whole, unless it's the chunk's one unique prefix ending
-  with `...`.
-- SHOULD NOT type more than 5 lines that exist already. Use `...name` in SEARCH
-  to capture and paste `...name` in REPLACE (omitting a named capture is an
-  error). Use bare `...` or `...deleted` in SEARCH to delete skipped lines.
+- Header: `path` above each chunk (`path:START-END` when ambiguous).
+- Lines: SEARCH lines MUST be whole (or one unique `prefix...`).
+- Skip/capture (SHOULD NOT retype >5 existing lines):
+  - `...name` in SEARCH -> capture; MUST paste `...name` in REPLACE (chunk-local,
+    or cross-chunk move).
+  - `...` or `...deleted` in SEARCH -> delete skipped lines (omit in REPLACE).
 
 **JSONL**
 

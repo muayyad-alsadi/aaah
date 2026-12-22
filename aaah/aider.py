@@ -52,7 +52,7 @@ from aaah.records import (
     edit_key,
 )
 
-_PLACE = re.compile(r"(.+?):L?(\d+)(?::\d+)?(?:-L?(\d+))?")
+_PLACE = re.compile(r"(.+?):L?(\d+)(?::\d+)?(?:-L?(\d+))?:?")
 _LAZY = re.compile(
     r"^\s*(#|//|--|;|/\*|<!--)\s*(\.\.\.|…)"
     r"|^\s*(#|//|--|;|/\*|<!--).*(\.\.\.|…)\s*(\*/|-->)?$"
@@ -107,8 +107,10 @@ class Chunk:
     ways: list[Span] = field(default_factory=list)  # all matches in the file
     by_range: bool = False  # more than one match in the file, but one in the valid range
     equal: list[Span] = field(default_factory=list)  # then the other matches
+    moved_from: str = ""  # line range that missed, when the chunk had one unique match
     last_skip: str = ""  # the note of the last skip
     later: str = ""  # what to do if the agent wanted a later end
+    captures: dict[str, Capture] = field(default_factory=dict)
     bare: list[list[str] | str] = field(default_factory=list)
     skipped: bool = False  # a bare skip that this chunk does not paste
     cut: dict[int, str] = field(default_factory=dict)  # SEARCH lines cut with no '...'
@@ -162,6 +164,8 @@ def parse_chunks(blocks: object) -> list[Chunk]:
                     f"aider_edit: line {lineno}: unexpected {st!r} outside chunk "
                     "(use text_replace edits for files containing conflict markers)"
                 )
+            elif st.startswith("```"):
+                continue
             else:
                 raw_path = _clean_path(line)
                 if not raw_path:
@@ -324,7 +328,7 @@ class Group:
         self.chunks = chunks
         self.sources = sources
         self.records = records
-        self.captures: dict[str, Capture] = {}
+        self.captures: dict[str, list[Capture]] = {}
         self.bare_notes: list[tuple[Chunk, str, bool]] = []
         self.notes: list[str] = []
 
@@ -405,11 +409,21 @@ class Group:
         """Look in the file. If there is more than one match, look in the valid range."""
         try:
             return finder.choose(chunk.label), None
-        except ManyPlaces as exc:
-            if free is None or chunk.at is not None:
-                return None, exc
         except FastEditError as exc:
-            return None, exc
+            if free is None:
+                return None, exc
+            if chunk.at is not None:
+                try:
+                    place = finder.choose_in(chunk.label, free)
+                except FastEditError:
+                    return None, exc
+                if place is not None:
+                    first, last = chunk.at[0], chunk.at[1]
+                    finder.moved_from = f"L{first}" + ("" if last is None else f"-{last}")
+                    return place, None
+                return None, exc
+            if not isinstance(exc, ManyPlaces):
+                return None, exc
         try:
             return finder.choose_in(chunk.label, free), None
         except FastEditError as exc:
@@ -439,8 +453,18 @@ class Group:
             self._fix_indent(chunk, source, free or [])
         finder = Finder(source.text, chunk.search, chunk.at)
         place, problem = self._choose(chunk, finder, free)
-        if place is None and problem is None and not has_mark and not stale:
-            finder, place, problem = self._cut_lines(chunk, source, finder, free)
+        if place is None and problem is None and not finder.framed and self._trim_noop_edges(chunk):
+            has_mark = any(mark_of(line) for line in chunk.search)
+            if not has_mark:
+                self._fix_indent(chunk, source, free or [])
+            finder = Finder(source.text, chunk.search, chunk.at)
+            place, problem = self._choose(chunk, finder, free)
+        if place is None and problem is None and finder.framed and not stale:
+            if has_mark and self._fix_mark_indent(chunk, source, free):
+                finder = Finder(source.text, chunk.search, chunk.at)
+                place, problem = self._choose(chunk, finder, free)
+            if place is None and problem is None:
+                finder, place, problem = self._cut_lines(chunk, source, finder, free)
         chunk.ways = [place.span] if place else [p.span for p in finder.places]
         if stale and one_of_many and (place is not None or problem is not None):
             raise chunk.error(APPLIED)
@@ -456,6 +480,8 @@ class Group:
         if finder.by_range:
             chunk.by_range = True
             chunk.equal = [p.span for p in finder.places]
+        if finder.moved_from:
+            chunk.moved_from = finder.moved_from
         kept = [i for i, line in chunk.cut.items() if line in chunk.replace]
         if kept:
             raise chunk.error(
@@ -469,7 +495,11 @@ class Group:
         chunk: Chunk, source: Source, finder: Finder, free: list[Span] | None
     ) -> tuple[Finder, Place | None, FastEditError | None]:
         """Match a long SEARCH line by its start, as if it ended with '...'."""
-        cut = {i: line for i, line in enumerate(chunk.search) if line not in source.text}
+        cut = {
+            i: line
+            for i, line in enumerate(chunk.search)
+            if mark_of(line) is None and line not in source.text
+        }
         if not cut or any(len(line.strip()) < MIN_CUT for line in cut.values()):
             return finder, None, None
         search = [f"{ln}...{DELETED}" if i in cut else ln for i, ln in enumerate(chunk.search)]
@@ -488,6 +518,111 @@ class Group:
             chunk.done = True
             return
         raise chunk.error("file already exists; provide SEARCH lines to edit it")
+
+    def _edge_mark_used_elsewhere(self, chunk: Chunk, edge: int, mark: Mark) -> bool:
+        s_idx = len(chunk.search) - 1 if edge == -1 else 0
+        r_idx = len(chunk.replace) - 1 if edge == -1 else 0
+        if mark.name:
+            for other in self.chunks:
+                for i, ln in enumerate(other.search):
+                    if other is chunk and i == s_idx:
+                        continue
+                    if (m := mark_of(ln)) and m.name == mark.name:
+                        return True
+                for i, ln in enumerate(other.replace):
+                    if other is chunk and i == r_idx:
+                        continue
+                    if (m := mark_of(ln)) and m.name == mark.name:
+                        return True
+            return False
+        for i, ln in enumerate(chunk.search):
+            if i != s_idx and (m := mark_of(ln)) and not m.name and m.whole:
+                return True
+        return any(
+            i != r_idx and (m := mark_of(ln)) and not m.name and m.whole
+            for i, ln in enumerate(chunk.replace)
+        )
+
+    def _trim_noop_edges(self, chunk: Chunk) -> bool:
+        """Trim identical leading/trailing whole-line '...' marks that are no-ops."""
+        trimmed = False
+        while len(chunk.search) > 1 and len(chunk.replace) > 1:
+            changed = False
+            for edge in (-1, 0):
+                line = chunk.search[edge]
+                if line != chunk.replace[edge]:
+                    continue
+                mark = mark_of(line)
+                if mark is None or not mark.whole or mark.name == DELETED:
+                    continue
+                if self._edge_mark_used_elsewhere(chunk, edge, mark):
+                    continue
+                chunk.search.pop(edge)
+                chunk.replace.pop(edge)
+                trimmed = changed = True
+                break
+            if not changed:
+                break
+        return trimmed
+
+    @staticmethod
+    def _fix_mark_indent(chunk: Chunk, source: Source, free: list[Span] | None) -> bool:
+        """Repair a uniform indent shift on a chunk that contains '...' marks."""
+        stripped_text = Text([ln.lstrip(" \t") for ln in source.lines])
+        stripped_search = [
+            ln if (m := mark_of(ln)) and m.whole else ln.lstrip(" \t") for ln in chunk.search
+        ]
+        sf = Finder(stripped_text, stripped_search, chunk.at)
+        place, _ = Group._choose(chunk, sf, free)
+        if place is None:
+            return False
+        add: str | None = None
+        drop: str | None = None
+        for start, part in zip(place.starts, place.parts, strict=True):
+            for d, i in enumerate(part):
+                old_line = chunk.search[i]
+                if not old_line.strip():
+                    continue
+                actual = source.lines[start + d]
+                old_ind = old_line[: len(old_line) - len(old_line.lstrip(" \t"))]
+                new_ind = actual[: len(actual) - len(actual.lstrip(" \t"))]
+                if new_ind.startswith(old_ind):
+                    la, ld = new_ind[len(old_ind) :], ""
+                elif old_ind.startswith(new_ind):
+                    la, ld = "", old_ind[len(new_ind) :]
+                else:
+                    return False
+                if add is None:
+                    add, drop = la, ld
+                elif (la, ld) != (add, drop):
+                    return False
+        if add is None or drop is None or (not add and not drop):
+            return False
+
+        def shift(lines: list[str], *, plain: frozenset[int] = frozenset()) -> list[str] | None:
+            out: list[str] = []
+            for idx, ln in enumerate(lines):
+                if not ln.strip():
+                    out.append(ln)
+                    continue
+                m = mark_of(ln)
+                if m is not None and m.whole and not m.before and idx not in plain:
+                    out.append(ln)
+                    continue
+                if add:
+                    out.append(add + ln)
+                elif ln.startswith(drop):
+                    out.append(ln[len(drop) :])
+                else:
+                    return None
+            return out
+
+        new_search = shift(chunk.search, plain=place.plain)
+        new_replace = shift(chunk.replace)
+        if new_search is None or new_replace is None:
+            return False
+        chunk.search, chunk.replace = new_search, new_replace
+        return True
 
     @staticmethod
     def _fix_indent(chunk: Chunk, source: Source, free: list[Span]) -> None:
@@ -601,10 +736,12 @@ class Group:
                 self.bare_notes.append((chunk, note, False))
             elif mark.name == DELETED:
                 self._note_skip(chunk, DELETED, note, "deleted")
-            elif mark.name in self.captures:
+            elif mark.name in chunk.captures:
                 raise chunk.error(f"'...{mark.name}' is captured 2 times. Use another name")
             else:
-                self.captures[mark.name] = Capture(chunk, text, mark.before, note)
+                cap = Capture(chunk, text, mark.before, note)
+                chunk.captures[mark.name] = cap
+                self.captures.setdefault(mark.name, []).append(cap)
 
     def _find_later_end(self, chunk: Chunk, source: Source, place: Place) -> None:
         """A chunk ends at the first match. If there is a later one, give its path."""
@@ -648,12 +785,36 @@ class Group:
 
     # ---------- build REPLACE ----------
 
+    def _resolve_capture(self, chunk: Chunk, name: str) -> Capture | None:
+        """Resolve a capture name locally in this chunk first, then across the batch."""
+        own = chunk.captures.get(name)
+        if own is not None:
+            return own
+        caps = self.captures.get(name)
+        if not caps:
+            return None
+        if len(caps) == 1:
+            return caps[0]
+        external = [
+            c
+            for c in caps
+            if not any((m := mark_of(ln)) and m.name == name for ln in c.chunk.replace)
+        ]
+        if len(external) == 1:
+            return external[0]
+        raise chunk.error(f"'...{name}' is captured {len(caps)} times. Use another name")
+
     def _build(self, chunk: Chunk) -> None:
         marks = [mark_of(line) for line in chunk.replace]
         if chunk.done:
             for mark in marks:
-                if mark and mark.name in self.captures:
-                    self.captures[mark.name].moved = True
+                if mark and mark.name and mark.name in self.captures:
+                    cap = self._resolve_capture(chunk, mark.name)
+                    if cap is not None:
+                        if cap.chunk is chunk:
+                            cap.kept = True
+                        else:
+                            cap.moved = True
             return
         if self._is_already_moved(chunk, marks):
             chunk.done = True
@@ -708,7 +869,9 @@ class Group:
         )
 
     def _paste_name(self, chunk: Chunk, i: int, mark: Mark) -> None:
-        cap = self.captures[mark.name]
+        cap = self._resolve_capture(chunk, mark.name)
+        if cap is None:
+            return
         if isinstance(cap.text, list) != mark.whole:
             how = (
                 "is whole lines; write it alone on a line"
@@ -779,16 +942,18 @@ class Group:
             return
         names = {m.name for ln in chunk.replace if (m := mark_of(ln)) and m.name in self.captures}
         if any(
-            self.captures[n].chunk is not chunk and self.captures[n].chunk.path == chunk.path
+            (cap := self._resolve_capture(chunk, n)) is not None
+            and cap.chunk is not chunk
+            and cap.chunk.path == chunk.path
             for n in names
         ):
             return  # a move in one file: the same bytes come out
-        captures = bool(chunk.bare) or any(c.chunk is chunk for c in self.captures.values())
+        captures = bool(chunk.bare) or bool(chunk.captures)
         result = Text(chunk.out)
         if next(spans_of(result, chunk.search, lambda _m: captures), None) is None:
             return
         source = self.sources[chunk.path]
-        own = {n for n in names if self.captures[n].chunk is chunk}
+        own = {n for n in names if n in chunk.captures}
         if names - own:
             there = next(spans_of(source.text, chunk.out, lambda _m: False), None)
         else:
@@ -887,7 +1052,8 @@ class Group:
                 f"'...{name}' is never pasted. Write it in a REPLACE, "
                 "or use '...deleted' in SEARCH to delete it"
             ))
-            for name, cap in self.captures.items()
+            for name, caps in self.captures.items()
+            for cap in caps
             if not (cap.kept or cap.moved)
         ]
         if errors:
@@ -895,6 +1061,12 @@ class Group:
 
     def _write_notes(self) -> None:
         for chunk in self.chunks:
+            if chunk.moved_from and chunk.place and not chunk.done:
+                span = chunk.place.span
+                self.notes.append(
+                    f"{chunk.label}:{span[0] + 1}-{span[1]}: matched outside {chunk.moved_from} "
+                    "(only match). Wrong? 'aaah undo'"
+                )
             if chunk.by_range and chunk.place and not chunk.done and not chunk.place.skips:
                 span = chunk.place.span
                 others = sorted({s for s in chunk.equal if s != span})
@@ -907,8 +1079,9 @@ class Group:
         for chunk, note, kept in self.bare_notes:
             if not chunk.done:
                 self._note_skip(chunk, "", note, "kept" if kept else "deleted")
-        for name, cap in self.captures.items():
-            self._note_skip(cap.chunk, name, cap.note, "kept" if cap.kept else "moved")
+        for name, caps in self.captures.items():
+            for cap in caps:
+                self._note_skip(cap.chunk, name, cap.note, "kept" if cap.kept else "moved")
 
 
 # ---------- the task ----------
@@ -925,11 +1098,20 @@ def _groups(chunks: list[Chunk], *, atomic: bool) -> list[list[Chunk]]:
             path = root[path]
         return path
 
+    external: set[str] = set()
+    for chunk in chunks:
+        s_names = {
+            m.name for ln in chunk.search if (m := mark_of(ln)) and m.name and m.name != DELETED
+        }
+        r_names = {
+            m.name for ln in chunk.replace if (m := mark_of(ln)) and m.name and m.name != DELETED
+        }
+        external |= r_names - s_names
     owner: dict[str, Path] = {}
     for chunk in chunks:
         for line in (*chunk.search, *chunk.replace):
             mark = mark_of(line)
-            if mark and mark.name and mark.name != DELETED:
+            if mark and mark.name in external:
                 root[top(chunk.path)] = top(owner.setdefault(mark.name, chunk.path))
     found: dict[Path, list[Chunk]] = {}
     for chunk in chunks:
@@ -948,7 +1130,7 @@ def run_aider_edit_batch(
 ) -> dict[str, Any]:
     """Apply SEARCH/REPLACE chunks: match, validate, save the record, then write."""
     if mode not in ("check", "apply"):
-        raise FastEditError("aider_edit: invalid mode")
+        raise FastEditError("aider_edit: invalid mode. Use 'apply' or 'check'")
     records = TaskRecords(check=(mode == "check"))
     result: dict[str, Any] = {"changed": 0, "files": [], "diffs": [], "notes": []}
     try:
@@ -1007,7 +1189,7 @@ def _run_group(
         raise FastEditError("\n\n".join(errors))
 
     # A stop in the middle of a move must leave two copies, and never none.
-    loses = {cap.chunk.path for cap in group.captures.values() if cap.moved}
+    loses = {cap.chunk.path for caps in group.captures.values() for cap in caps if cap.moved}
     writes.sort(key=lambda w: w.path in loses)
     records.commit(writes)
     for write in writes:

@@ -135,7 +135,10 @@ def bootstrap() -> None:
     with Path(exe).open("rb") as handle:
         first = handle.readline().decode(errors="replace")
     if not first.startswith("#!"):
-        sys.exit(f"aaah: cannot find the Python of {exe}")
+        sys.exit(
+            f"aaah: cannot find the Python of {exe}. "
+            "Reinstall ansible-core, or run 'python3 -m aaah.cli'"
+        )
     cmd = shlex.split(first[2:].strip())
     os.environ["AAAH_REEXEC"] = "1"
     os.execvp(cmd[0], [*cmd, "-m", "aaah.cli", *sys.argv[1:]])  # noqa: S606

@@ -393,7 +393,8 @@ class CallbackModule(CallbackBase):
             self._display.display(self._summary_line(self._tot))
             if self._tot['changed'] > 0:
                 self._display.display(
-                    f"> verify failed: --check still changed {self._tot['changed']} task(s)"
+                    f"> verify failed: --check still changed {self._tot['changed']} task(s). "
+                    "Make it idempotent, or set changed_when: false if read-only"
                 )
                 raise SystemExit(2)
             return

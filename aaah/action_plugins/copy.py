@@ -72,7 +72,10 @@ class ActionModule(BuiltinCopyAction):
         if not mode_ok or not isinstance(dest, str) or not dest:
             return super().run(tmp, task_vars)
         if args.get("content") is not None and dest.endswith("/"):
-            return {"failed": True, "msg": "can not use content with a dir as dest"}
+            return {
+                "failed": True,
+                "msg": "cannot use content with a dir as dest. Pass a file path in 'dest'",
+            }
 
         dest_path = Path(dest)
         if dest_path.is_symlink() or dest_path.is_dir():

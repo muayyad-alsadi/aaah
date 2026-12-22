@@ -118,6 +118,7 @@ class Finder:
         self.whole = [i for i, m in enumerate(self.marks) if m is not None and m.whole]
         self.framed = True  # there is a line before and after each skip
         self.by_range = False  # more than one match in the file, but one in the valid range
+        self.moved_from = ""  # line range that missed, when the file had only one match
         self.parts: list[tuple[int, ...]] = []
         self.part_starts: list[list[int]] = []
         self.levels: list[list[Place]] = []  # the places, for each way to read the marks
@@ -246,6 +247,13 @@ class Finder:
             if picked is not None:
                 return picked
         where = f"L{first + 1}" + ("" if last is None else f"-{last}")
+        try:
+            only = self._pick(label, self.levels)
+        except ManyPlaces:
+            only = None
+        if only is not None:
+            self.moved_from = where
+            return only
         raise FastEditError(
             f"SEARCH is not at {where}. Write the path as one of: {_paths(label, self.places)}"
         )

@@ -274,4 +274,24 @@ them prevents repeating the same mistakes:
       says `Join them, or move this edit to a later task`.
     - `replace_all` also changes the new text of an edit that has one of its
       places. If not, a rename would miss one line.
+12. **If a plan is fully constrained, `aaah` MUST act. If it is not, `aaah` asks
+    for clarification in the error message.**
+    - An agent sends a plan. When the input points to one unique target and one
+      unambiguous result, rejecting it is a bug, not a safety rail.
+    - Every unnecessary error costs a full LLM round trip, forces re-emission of
+      large multi-file batches, and teaches agents to abandon `aaah`.
+    - Examples that are fully constrained and MUST be accepted (with a note and
+      `aaah undo` if surprising):
+      - A drifted `:START-END` range on a chunk whose `SEARCH` has only one
+        match in the file (or one match in its valid range).
+      - A `:START-END` limiting window that contains one unique match.
+      - The same `...name` reused locally in independent chunks (captured and
+        pasted inside the same chunk).
+      - Identical leading or trailing no-op `...` / `...name` marks at the same
+        edge of `SEARCH` and `REPLACE` when used nowhere else.
+      - A uniform indentation shift, a cut long line prefix, an outer Markdown
+        code fence, or a trailing `:` on `path:START-END:`.
+    - Error ONLY when the input is genuinely under-constrained or would silently
+      lose text: 0 matches, 2+ matches in the valid range, ambiguous cross-chunk
+      capture names, unpasted named captures, or unframed deletes/moves.
 

@@ -126,7 +126,9 @@ def run(req: dict[str, Any]) -> dict[str, Any]:
     """Dispatch one AST restructure request to the appropriate language backend."""
     lang = detect_lang(req)
     if lang == "typescript":
-        raise RestructureError("ast_restructure is not yet supported for JS/TS")
+        raise RestructureError(
+            "ast_restructure is not yet supported for JS/TS. Use aider_edit or ast_refactor instead"
+        )
     backend = _load_backend(lang)
     return backend.run(req)
 

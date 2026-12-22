@@ -376,7 +376,7 @@ class TestProof(Sandbox):
         self.assertIn(LAST_LINE, self.error(CUT + bad, "3", atomic=False))
 
     def test_v2_p4_ring_removed_the_run(self) -> None:
-        self.put({"a.py": A, "e.py": EQUAL, "n.txt": "0\n"})
+        self.put({"a.py": A, "e.py": f"{SAME}\n{EQUAL}", "n.txt": "0\n"})
         self.run_edit(ADD + CUT_FIRST, "0")
         for i in range(20):
             self.run_edit(b("n.txt", f"{i}\n", f"{i + 1}\n"), f"1{i:02}")
@@ -571,16 +571,24 @@ class TestErrors(Sandbox):
         )
 
     def test_v2_e6_numbers_do_not_fit(self) -> None:
+        want = TWO[: TWO.index("class B")] + "class B:\n"
         self.says(
-            {"a.py": A},
-            b("a.py:99", STUB, ""),
-            "SEARCH is not at L99. Write the path as one of: a.py:12-14",
-            fixed=b("a.py:12-14", STUB, ""),
-            want={"a.py": MOVED["a.py"]},
+            {"t.py": TWO},
+            b("t.py:99", GET, ""),
+            "SEARCH is not at L99. Write the path as one of: t.py:2-4, t.py:7-9",
+            fixed=b("t.py:7-9", GET, ""),
+            want={"t.py": want},
         )
 
     def test_v2_e6_limiting_window(self) -> None:
+        # Unique match in file: works inside window AND acts with a note even if range drifted.
         self.works({"a.py": A}, b("a.py:10-16", STUB, ""), {"a.py": MOVED["a.py"]})
+        self.start({"a.py": A})
+        notes = self.run_edit(b("a.py:1-5", STUB, ""), validate=False)["notes"]
+        self.assertEqual(self.get()["a.py"], MOVED["a.py"])
+        self.assertIn("a.py:12-14: matched outside L1-5 (only match). Wrong? 'aaah undo'", notes)
+        self.works({"a.py": A}, b("a.py:99", STUB, ""), {"a.py": MOVED["a.py"]})
+        # Multiple matches in file: range disambiguates; ambiguous or missed range errors.
         want = TWO[: TWO.index("class B")] + "class B:\n"
         self.works({"t.py": TWO}, b("t.py:6-10", GET, ""), {"t.py": want})
         self.says(
@@ -591,12 +599,41 @@ class TestErrors(Sandbox):
             want={"t.py": want},
         )
         self.says(
-            {"a.py": A},
-            b("a.py:1-5", STUB, ""),
-            "SEARCH is not at L1-5. Write the path as one of: a.py:12-14",
-            fixed=b("a.py:10-16", STUB, ""),
-            want={"a.py": MOVED["a.py"]},
+            {"t.py": TWO},
+            b("t.py:20-30", GET, ""),
+            "SEARCH is not at L20-30. Write the path as one of: t.py:2-4, t.py:7-9",
+            fixed=b("t.py:6-10", GET, ""),
+            want={"t.py": want},
         )
+        # Neighbor chunk narrows a 2-match file to 1 unique valid range, rescuing a drifted range.
+        both = b("t.py:20-30", GET, "") + b("t.py", "class B:\n    def get(cls):\n...\n        return x\n", "class B:\n")
+        self.works({"t.py": TWO}, both, {"t.py": "class A:\n\nclass B:\n"})
+
+    def test_v2_fully_constrained_relaxations(self) -> None:
+        # 1. Trailing/leading no-op '...name' (identical at the same edge of SEARCH and REPLACE).
+        src = "def a():\n    x = 1\n    return x\n\ndef b():\n    y = 2\n    return y\n"
+        chunk = b(
+            "a.py",
+            "def a():\n...a_body\ndef b():\n...b_body\n",
+            "def a2():\n...a_body\ndef b2():\n...b_body\n",
+        )
+        self.works({"a.py": src}, chunk, {"a.py": sub(sub(src, "def a", "def a2"), "def b", "def b2")})
+        # Leading no-op '...name' works too.
+        lead = b("a.py", "...head\n    return y\n", "...head\n    return y + 1\n")
+        self.works({"a.py": src}, lead, {"a.py": sub(src, "return y", "return y + 1")})
+        # Unframed delete or move still errors.
+        self.says({"a.py": src}, b("a.py", "def b():\n...b_body\n", ""), "write a line before and after each '...'")
+        # 2. Uniform indent shift on a chunk containing '...body'.
+        indented = "class C:\n    def run(self):\n        x = 1\n        return x\n"
+        shifted = b(
+            "c.py",
+            "def run(self):\n...body\n    return x\n",
+            "def run(self):\n...body\n    return x + 1\n",
+        )
+        self.works({"c.py": indented}, shifted, {"c.py": sub(indented, "return x", "return x + 1")})
+        # 3. Markdown code fence outside a chunk and trailing colon on path:START-END:.
+        fenced = "a.py:1-3:\n```python\n<<<<<<< SEARCH\ndef a():\n=======\ndef a2():\n>>>>>>> REPLACE\n```\n"
+        self.works({"a.py": src}, fenced, {"a.py": sub(src, "def a", "def a2")})
 
     def test_v2_skip_ends_at_the_first_match(self) -> None:
         """The text decides, not the code: a skip can go over a `def` line."""
@@ -664,15 +701,24 @@ class TestErrors(Sandbox):
         )
 
     def test_v2_e13_name_captured_twice(self) -> None:
+        # Independent chunks that each capture and paste '...a' locally succeed.
         one = b("a.py", STUB, STUB).replace("...", "...a")
         load = f"{LOAD}...a\n{LOAD_END}"
         new = sub(load, "load", "load2")
+        self.works({"a.py": A}, one + b("a.py", load, new), {"a.py": sub(A, "load", "load2")})
+        # Same chunk capturing '...a' twice is ambiguous and errors.
+        dup_in_one = b("a.py", f"{LOAD}...a\n        return config\n...a\n{TAIL_END}", "")
+        self.says({"a.py": A}, dup_in_one, "'...a' is captured 2 times. Use another name")
+        # Two external cuts of '...a' pasted into a third chunk are ambiguous and error.
+        cut_load = b("a.py", load, "")
+        cut_tail = b("a.py", f"{TAIL}...a\n{TAIL_END}", "")
+        paste_u = b("u.py", "import os\n", f"import os\n{TAIL}...a\n{TAIL_END}")
         self.says(
-            {"a.py": A},
-            one + b("a.py", load, new),
+            {"a.py": A, "u.py": "import os\n"},
+            cut_load + cut_tail + paste_u,
             "'...a' is captured 2 times. Use another name",
-            fixed=one + b("a.py", load, new).replace("...a", "...b"),
-            want={"a.py": sub(A, "load", "load2")},
+            fixed=cut_load.replace("...a", "...deleted") + cut_tail + paste_u,
+            want={"a.py": sub(sub(A, LOAD_ALL, ""), TAIL_ALL, ""), "u.py": "import os\n" + TAIL_ALL},
         )
 
     def test_v2_e14_wrong_paste_kind(self) -> None:
@@ -1069,7 +1115,7 @@ ERRORS = {
     "last line of the next function": b("a.py", f"{LOAD}...\n        config = 2\n{LOAD_END}", ""),
     "two places": b("t.py", GET, ""),
     "two equal functions": b("e.py", F, ""),
-    "numbers do not fit": b("a.py:99", STUB, ""),
+    "numbers do not fit": b("t.py:99", GET, ""),
     "verbatim here, skip there": b("doc.py", "def h(x):\n...\n    return x\n", ""),
     "skip over a real mark": b("s.md", "long\n...\nthe end\n", ""),
     "old text above a real mark": b("s.md", "long\n...\nthere was a king\n", "long\n"),

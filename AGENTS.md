@@ -57,6 +57,14 @@ just publish      # build, check, and upload to PyPI (requires consent)
   a patch chunks, not blocks. If another goal conflicts with this rule, the rule
   wins: change the messages or the docs, or ask the user. Do NOT change or
   skip the `test_v2_lesson_10_*` tests, without explicit user consent.
+- **Fully constrained input MUST be accepted (Lesson 12 in `docs/rationale.md`).**
+  When an agent's plan points to one unique target and one unambiguous result,
+  `aaah` MUST act (and emit a short note with `aaah undo` if anything might
+  surprise the agent). Rejecting a fully constrained input (such as a drifted
+  `:START-END` on a unique match, chunk-local `...name` reuse, or a no-op edge
+  `...name`) is a bug. Error ONLY when the spec is genuinely under-constrained
+  (missing, ambiguous, or would silently lose text), and ask for the missing
+  piece in the error message.
 - An error message is a call to action, not an opportunity to cry over spilled
   milk. When `aaah` exits with non-zero, for any task and any reason, the message
   MUST give the next step that fixes it. Do not whine about the past: say what
@@ -120,16 +128,14 @@ and undone with `aaah undo`. `sed` and scripts do none of this.
 - New file: `copy`. Delete: `file` with `"state": "absent"`.
 - `autofix: true` fixes the imports (Python, Go) or formats the file (JS/TS).
 
-**`aider_edit`**
+**`aider_edit`** (compact replacement for unified diff, disjoint chunks, optional skip or skip-and-capture)
 
-- MUST write the file path above each chunk. If a chunk matches more than once,
-  add a limiting range `path:START-END` that contains one match (or its exact
-  first and last line).
-- SEARCH line MUST be whole, unless it's the chunk's one unique prefix ending
-  with `...`.
-- SHOULD NOT type more than 5 lines that exist already. Use `...name` in SEARCH
-  to capture and paste `...name` in REPLACE (omitting a named capture is an
-  error). Use bare `...` or `...deleted` in SEARCH to delete skipped lines.
+- Header: `path` above each chunk (`path:START-END` when ambiguous).
+- Lines: SEARCH lines MUST be whole (or one unique `prefix...`).
+- Skip/capture (SHOULD NOT retype >5 existing lines):
+  - `...name` in SEARCH -> capture; MUST paste `...name` in REPLACE (chunk-local,
+    or cross-chunk move).
+  - `...` or `...deleted` in SEARCH -> delete skipped lines (omit in REPLACE).
 
 **JSONL**
 
