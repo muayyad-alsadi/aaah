@@ -235,6 +235,16 @@ class Finder:
             way = self._first_matches(starts, self.parts, first)
             if way is not None:
                 return Place(way, tuple(self.parts), frozenset())
+        if last is not None:
+            picked = self._pick(
+                label,
+                [
+                    [p for p in level if first <= p.first and p.end <= last]
+                    for level in self.levels
+                ],
+            )
+            if picked is not None:
+                return picked
         where = f"L{first + 1}" + ("" if last is None else f"-{last}")
         raise FastEditError(
             f"SEARCH is not at {where}. Write the path as one of: {_paths(label, self.places)}"

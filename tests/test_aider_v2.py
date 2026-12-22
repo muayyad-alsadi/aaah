@@ -579,6 +579,25 @@ class TestErrors(Sandbox):
             want={"a.py": MOVED["a.py"]},
         )
 
+    def test_v2_e6_limiting_window(self) -> None:
+        self.works({"a.py": A}, b("a.py:10-16", STUB, ""), {"a.py": MOVED["a.py"]})
+        want = TWO[: TWO.index("class B")] + "class B:\n"
+        self.works({"t.py": TWO}, b("t.py:6-10", GET, ""), {"t.py": want})
+        self.says(
+            {"t.py": TWO},
+            b("t.py:1-10", GET, ""),
+            "2 matches. Write the path as one of: t.py:2-4, t.py:7-9",
+            fixed=b("t.py:6-10", GET, ""),
+            want={"t.py": want},
+        )
+        self.says(
+            {"a.py": A},
+            b("a.py:1-5", STUB, ""),
+            "SEARCH is not at L1-5. Write the path as one of: a.py:12-14",
+            fixed=b("a.py:10-16", STUB, ""),
+            want={"a.py": MOVED["a.py"]},
+        )
+
     def test_v2_skip_ends_at_the_first_match(self) -> None:
         """The text decides, not the code: a skip can go over a `def` line."""
         chunk = b("a.py", f"{LOAD}...\n        config = 2\n{LOAD_END}", "")

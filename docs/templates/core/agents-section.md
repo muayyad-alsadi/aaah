@@ -8,7 +8,8 @@ and undone with `aaah undo`. `sed` and scripts do none of this.
 
 - MUST create, edit, move, and delete files with `aaah <<'JSONL'`. MUST NOT use
   built-in edit tools, inline scripts, `sed -i`, or `>` for this.
-- MUST put all file changes in one batch. MUST NOT send another batch unless a
+- MUST put all of this agent's file changes in one batch (this does not block
+  parallel subagents for disjoint scopes). MUST NOT send another batch unless a
   task failed or a result gave new facts.
 - MUST read related files with one shell command. MUST NOT send one read call
   per file.
@@ -41,17 +42,19 @@ and undone with `aaah undo`. `sed` and scripts do none of this.
 **`aider_edit`**
 
 - MUST write the file path above each chunk. If a chunk matches more than once,
-  MUST add its exact first and last line: `path:START-END`.
+  add a limiting range `path:START-END` that contains one match (or its exact
+  first and last line).
 - SEARCH line MUST be whole, unless it's the chunk's one unique prefix ending
   with `...`.
-- SHOULD NOT type more than 5 lines that exist already. Skip and capture
-  them with `...name` in SEARCH, and paste them with `...name` in REPLACE.
-  A `...` in SEARCH that REPLACE does not paste deletes what it skips.
+- SHOULD NOT type more than 5 lines that exist already. Use `...name` in SEARCH
+  to capture and paste `...name` in REPLACE (omitting a named capture is an
+  error). Use bare `...` or `...deleted` in SEARCH to delete skipped lines.
 
 **JSONL**
 
 - One JSON task per line. Long text: `<<< @name` … `>>> @name`, bound with
-  `"@key": "name"`.
+  `"@key": "name"`. Use another heredoc delimiter (e.g. `<<'AAAH_EOF'`) if the
+  text contains a `JSONL` line.
 - Ansible task keywords go beside the action: `register`, `when`,
   `changed_when`, `loop`, `vars`.
 - `{{ name }}` is filled in if `name` comes from `loop`, `vars`, `register`,
@@ -61,7 +64,7 @@ and undone with `aaah undo`. `sed` and scripts do none of this.
 
 - MUST do the step that the message gives. MUST NOT send tasks again that show
   `changed`.
-- `aaah undo` restores the last batch, but not `file` and `command`.
+- `aaah undo` restores the last batch, but not `file`, `command`, or `shell`.
 
 One-batch example:
 
@@ -74,7 +77,7 @@ aaah <<'JSONL'
 {"copy": {"dest": "docs/note.md", "@content": "content"}}
 {"file": {"path": "old.txt", "state": "absent"}}
 {"aider_edit": {"@blocks": "b", "autofix": true}, "register": "ed"}
-{"command": "just lint", "when": "ed.changed", "changed_when": false}
+{"shell": "just lint && just test", "when": "ed.changed", "changed_when": false}
 {"text_replace": {"edits": [{"path": "README.md", "old_text": "v1", "new_text": "v2"}]}}
 {{#AST}}
 {{AST_EXAMPLES}}

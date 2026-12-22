@@ -352,6 +352,10 @@ class TestAaahContract(unittest.TestCase):
                 f"def old_call(a, b):\n    return a, b\n{pad}def run_build(args):\n{body}    return err\n",
                 encoding="utf-8",
             )
+            (cwd / "pkg" / "util.py").write_text(
+                "def first():\n    return None\n" + "\n" * 85 + "def second(err):\n    return None\n",
+                encoding="utf-8",
+            )
             (cwd / "README.md").write_text("v1\n", encoding="utf-8")
             just = cwd / "bin" / "just"
             just.parent.mkdir()
@@ -360,11 +364,14 @@ class TestAaahContract(unittest.TestCase):
             env = {"PATH": f"{just.parent}{os.pathsep}{os.environ['PATH']}", "AAAH_NO_DAEMON": "1"}
             proc = _run([], cwd, stdin=example, env_extra=env)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            self.assertEqual((cwd / "just.log").read_text(encoding="utf-8"), "lint\n")
+            self.assertEqual((cwd / "just.log").read_text(encoding="utf-8"), "lint\ntest\n")
             code = (cwd / "pkg" / "cli.py").read_text(encoding="utf-8")
             self.assertIn("def run_build(args, dry_run=False):\n    out_path = args\n", code)
             self.assertIn("    err = new_call(out_path, 1)\n", code)
             self.assertIn('    return f"build: {err}"\n', code)
+            util = (cwd / "pkg" / "util.py").read_text(encoding="utf-8")
+            self.assertIn("def first():\n    return None\n", util)
+            self.assertIn("def second(err):\n    return err\n", util)
             self.assertEqual((cwd / "README.md").read_text(encoding="utf-8"), "v2\n")
 
     def test_jsonl_copy_auto_unsafe_mkdir_and_validators(self) -> None:

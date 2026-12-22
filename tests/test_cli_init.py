@@ -207,20 +207,33 @@ class TestInit(unittest.TestCase):
 
         from aaah.fast import run_aider_edit_batch
 
-        rule = "Skip and capture\n  them with `...name` in SEARCH, and paste them with `...name` in REPLACE."
+        rule = (
+            "Use `...name` in SEARCH\n"
+            "  to capture and paste `...name` in REPLACE (omitting a named capture is an\n"
+            "  error). Use bare `...` or `...deleted` in SEARCH to delete skipped lines."
+        )
         tpl = _templates_dir()
         sections = [ROOT / "AGENTS.md", *sorted(tpl.glob("*/agents-section.md"))]
         self.assertEqual(len(sections), 5)
         for path in sections:
             self.assertEqual(path.read_text(encoding="utf-8").count(rule), 1, str(path))
-        # The example has a range: the function is at lines 20 to 45.
-        pad, fill = "\n" * 19, "\n" * 23
+        # The example has two files: one plain path, one limiting range :80-110 on a repeated line.
+        pad, fill, gap = "\n" * 19, "\n" * 23, "\n" * 85
         before = {
-            "python": "def run_build(args):\n    err = 1\n%s    return err\n",
-            "golang": "func run(args []string) error {\n\terr := open()\n%s\treturn err\n}\n",
-            "typescript": "export function load(path: string) {\n  const err = 1;\n%s  return err;\n}\n",
+            "python": (
+                "def run_build(args):\n    err = 1\n%s    return err\n",
+                f"def a():\n    return None\n{gap}def b(err):\n    return None\n",
+            ),
+            "golang": (
+                "func run(args []string) error {\n\terr := open()\n%s\treturn err\n}\n",
+                f"func a() error {{\n\treturn nil\n}}\n{gap}func b(err error) error {{\n\treturn nil\n}}\n",
+            ),
+            "typescript": (
+                "export function load(path: string) {\n  const err = 1;\n%s  return err;\n}\n",
+                f"function a() {{\n  return null;\n}}\n{gap}function b(err: unknown) {{\n  return null;\n}}\n",
+            ),
         }
-        for lang, source in before.items():
+        for lang, (source, util_text) in before.items():
             text = pad + source % fill
             with self.subTest(lang), tempfile.TemporaryDirectory() as tmp:
                 cwd = Path(tmp)
@@ -231,17 +244,25 @@ class TestInit(unittest.TestCase):
                 self.assertEqual(agents.count(rule), 1)
                 self.assertIn(example.strip(), agents)
                 self.assertEqual(example.count("...body"), 2)
-                name, _, blocks = example.removeprefix("<<< @b\n").removesuffix(">>> @b\n").partition("\n")
-                name, _, place = name.partition(":")
-                self.assertEqual(place, "20-45")
-                target = cwd / name
-                target.parent.mkdir(parents=True)
-                target.write_text(text, encoding="utf-8")
+                raw = example.removeprefix("<<< @b\n").removesuffix(">>> @b\n")
+                chunk1, chunk2 = raw.split("\n\n", 1)
+                name1, _, body1 = chunk1.partition("\n")
+                self.assertNotIn(":", name1)
+                head2, _, body2 = chunk2.partition("\n")
+                name2, _, place2 = head2.partition(":")
+                self.assertEqual(place2, "80-110")
+                t1, t2 = cwd / name1, cwd / name2
+                for target, content in ((t1, text), (t2, util_text)):
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(content, encoding="utf-8")
                 with patch.dict(os.environ, {"AAAH_STATE_DIR": str(cwd / "state")}):
-                    result = run_aider_edit_batch(f"{target}:{place}\n{blocks}", validate=False)
-                self.assertEqual(result["changed"], 1)
-                old, new = re.findall(r"\.\.\.body\n(.*)\n(?:=|>)", example)
-                self.assertEqual(target.read_text(encoding="utf-8"), text.replace(old, new))
+                    result = run_aider_edit_batch(
+                        f"{t1}\n{body1}\n\n{t2}:{place2}\n{body2}", validate=False
+                    )
+                self.assertEqual(result["changed"], 2)
+                old, new = re.findall(r"\.\.\.body\n(.*)\n(?:=|>)", chunk1)
+                self.assertEqual(t1.read_text(encoding="utf-8"), text.replace(old, new))
+                self.assertNotEqual(t2.read_text(encoding="utf-8"), util_text)
         with tempfile.TemporaryDirectory() as tmp:
             proc = _run_aaah(["--init", "python,ts", "--no-verify"], Path(tmp))
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

@@ -394,3 +394,28 @@ file, with `_Move` 5 do. `_Move` in
 | `def g(f=f)`: `rope` sees only the parameter and loses `f`. | Stop: `Rename the parameter f first`. |
 
 **Known gap:** `from m import *` can still lose a name.
+
+## 9. Field Traps from the `aider_edit` v2 Run (`py2apk` `goals/ast-passes`, 2026-12-22)
+
+Source: [`aaah-py2apk-report-2026-12-22.md`](../aaah-py2apk-report-2026-12-22.md)
+(24 `aaah` calls, 26 files touched, `+1,750 / -412` lines).
+
+All **5 failures** happened in the first 6 calls (calls 1–6: **83% failure rate**).
+After the agent learned the real rules from `aaah` errors, calls 7–24 had **0 failures**
+(**18/18 = 100%** first-try pass).
+
+### New Traps Created by `aider_edit` v2 and Its `AGENTS.md` Snippet
+
+| Trap | Count / Impact | What goes wrong | Root cause |
+| --- | --- | --- | --- |
+| **Example-primed `:START-END` on unique chunks** | 3/5 failures (60%): calls #1, #3 (4 chunks), #5 | Agent adds an approximate `:START-END` window (`12-20`, `74-78`) to chunks that are already unique. `aaah` treats `:START-END` as an exact first/last line pin, so it rejects the chunk and writes 0 files. | `AGENTS.md` prose says "if a chunk matches more than once", but its one example shows `pkg/cli.py:20-45` on a unique function. Models copy the example over the prose. Error text (`Write the path as one of: file:15-20`) also keeps reinforcing `:START-END` instead of saying to omit it when there is 1 match. |
+| **Named `...name` used for deletion** | 1/5 failures (20%): call #4 | Agent writes `...body1` / `...body2` in `SEARCH` and omits them from `REPLACE` to delete code. `aider_edit` rejects unpasted named captures to prevent accidental data loss. | `AGENTS.md` says *"A `...` in SEARCH that REPLACE does not paste deletes what it skips."* That blurs bare `...` (delete) with `...name` (capture, MUST paste). |
+| **`&&` in Ansible `command` instead of `shell`** | 1/5 failures (20%): call #2 | Agent passes `just jasmin-snapshot && just jasmin-diff` to `command`. Ansible `command` runs without `/bin/sh`, so `&&` becomes an argument to `just`. | Agent used `command` instead of `shell` (`shell` works in `aaah`; verified with `{"shell": "echo a && echo b", "changed_when": false}`), and `AGENTS.md` only showed `command`. |
+| **Unscoped batching rule vs parallel subagents** | Behavioral (multi-file bias) | Coordinator packs 5–7 files across disjoint modules into one serial `aaah` call instead of delegating to parallel subagents. | `AGENTS.md` says *"MUST put all file changes in one batch"* without scoping it to one agent's own edits. |
+| **Heredoc delimiter collision (`JSONL` inside `<<'JSONL'`)** | Post-goal write incident (reverted by `aaah undo`) | Writing docs or reports that contain a `aaah <<'JSONL'` example has a bare `JSONL` line inside the payload. Bash closes the outer heredoc early and runs the example block against the repo. | `AGENTS.md` teaches one fixed heredoc delimiter (`<<'JSONL'`) with no note to pick another delimiter when the payload contains `JSONL`. |
+| **Zero adoption of AST ops and `--retry`** | 0 uses of `ast_refactor`, `ast_restructure`, `--retry` | Agent fell back to direct bash after Failure #2 instead of `--retry --from-failed`, and did all refactors with `aider_edit`. | Repeats Section 6 Traps A–C: fixing `last.jsonl` feels heavier than running a command directly, and `aider_edit` has lower schema friction than AST ops. |
+
+### Pattern Summary and Root Cause
+
+- **Front-loaded failure pattern (first-contact tax):** 100% of failures occurred in the first 6 calls, followed by an 18/18 clean streak. Once the agent's mental model matched the engine, atomic preflight, exact line diagnostics, and bare `...` deletions worked without a single failure or partial write.
+- **Root cause:** Adding stricter safety rails (`:START-END` exact-span validation, unused `...name` capture rejection) without aligning the **one canonical example** and **short prose** in `AGENTS.md` created a priming mismatch. Models imitate examples before prose, so showing `:20-45` on a unique chunk turned a rare disambiguation syntax into a default habit, while compressed ellipsis wording blurred delete (`...` / `...deleted`) with capture (`...name`).
