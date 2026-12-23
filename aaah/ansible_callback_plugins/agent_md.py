@@ -166,6 +166,11 @@ class CallbackModule(CallbackBase):
     def _record_target_from_task(self, res):
         if res.get('_ansible_no_log') or res.get('censored') or getattr(self._task, 'no_log', False):
             return
+        files = res.get('files')
+        if isinstance(files, list) and files:
+            for path in files:
+                self._add_target(path)
+            return
         args = getattr(self._task, 'args', None) or {}
         target = res.get('dest') or res.get('path') or args.get('dest') or args.get('path')
         if target:

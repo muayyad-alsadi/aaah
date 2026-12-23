@@ -45,6 +45,8 @@ class ActionModule(ActionBase):
             "changed": res["changed"] > 0,
             "changed_edits": res["changed"],
         }
+        if res["files"]:
+            out["files"] = res["files"]
         if res["diffs"]:
             out["diff_text"] = "\n".join(res["diffs"])
         return out

@@ -669,6 +669,13 @@ class TestErrors(Sandbox):
         notes = self.run_edit(b("t.md", "a = 1\nb = 2\n", "a = 1\nb = 3\n"), validate=False)["notes"]
         self.assertEqual(self.get()["t.md"], "a = 1  \nb = 3\n")
         self.assertIn("t.md:1-2: matched ignoring trailing spaces. Wrong? 'aaah undo'", notes)
+        # 8. Inherited path missing SEARCH hints at missing file header.
+        self.start({"a.py": src})
+        err = self.error(
+            "a.py\n<<<<<<< SEARCH\ndef a():\n=======\ndef a2():\n>>>>>>> REPLACE\n\n"
+            "<<<<<<< SEARCH\nmissing_in_a = 1\n=======\nmissing_in_a = 2\n>>>>>>> REPLACE\n"
+        )
+        self.assertIn("inherited path from chunk #1; add the file path above this chunk", err)
 
     def test_v2_skip_ends_at_the_first_match(self) -> None:
         """The text decides, not the code: a skip can go over a `def` line."""
@@ -998,9 +1005,14 @@ class TestNotesAndOldErrors(Sandbox):
         out = proc.stdout + proc.stderr
         self.assertNotEqual(proc.returncode, 0)
         self.assertEqual(out.count(LAST_LINE), 1, out)
-        self.assertIn("t2 to t3 did not run; send them again too", out)
-        self.assertNotIn("--retry", out)
-        self.assertNotIn("saved ", out)
+        self.assertIn("t2 to t3 did not run; saved ", out)
+        self.assertIn("aaah --retry --from-failed", out)
+        one_only = f"<<< @one\n{bad}>>> @one\n" + '{"aider_edit": {"@blocks": "one"}}\n'
+        proc1 = self.cli(stdin=one_only)
+        out1 = proc1.stdout + proc1.stderr
+        self.assertNotEqual(proc1.returncode, 0)
+        self.assertNotIn("--retry", out1)
+        self.assertNotIn("saved ", out1)
 
 
 ONE_BLOCK = f"{LOAD}...a\n        config = {{}}\n...b\n{LOAD_END}"

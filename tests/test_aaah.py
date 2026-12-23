@@ -328,6 +328,30 @@ class TestAaahContract(unittest.TestCase):
             proc = _run([], Path(tmp), stdin=batch)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertEqual(Path(tmp, "a.py").read_text(encoding="utf-8"), "x = 2\n")
+            self.assertNotIn("CryptographyDeprecationWarning", proc.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "a.py").write_text("x = 1\n", encoding="utf-8")
+            Path(tmp, "b.py").write_text("y = 1\n", encoding="utf-8")
+            batch = (
+                "<<< @b\na.py\n<<<<<<< SEARCH\nx = 1\n=======\nx = 2\n>>>>>>> REPLACE\n\n"
+                "b.py\n<<<<<<< SEARCH\ny = 1\n=======\ny = 2\n>>>>>>> REPLACE\n>>> @b\n"
+                '{"aider_edit": {"@blocks": "b"}}\n'
+            )
+            proc = _run([], Path(tmp), stdin=batch, env_extra={"AAAH_VERBOSE": "1"})
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("t1 aider_edit [a.py, b.py]: changed 1", proc.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "a.py").write_text("x = 1\n", encoding="utf-8")
+            batch = (
+                "<<< @b\na.py\n<<<<<<< SEARCH\nmissing = 1\n=======\nmissing = 2\n>>>>>>> REPLACE\n>>> @b\n"
+                '{"aider_edit": {"@blocks": "b"}}\n'
+                '{"copy": {"dest": "c.txt", "content": "ok\\n"}}\n'
+            )
+            state = {"AAAH_STATE_DIR": str(Path(tmp, "state"))}
+            proc = _run([], Path(tmp), stdin=batch, env_extra=state)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("t2 did not run; saved ", proc.stderr)
+            self.assertIn("aaah --retry --from-failed", proc.stderr)
 
     def test_loop_over_copy_in_the_daemon(self) -> None:
         # `mode: u+x` needs the copy of Ansible and its temp folder. Run 2 is in a used daemon.

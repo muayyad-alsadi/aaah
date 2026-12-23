@@ -26,8 +26,17 @@ most of the time, and nothing here can skip them. It skips these costs:
 """
 
 import gc
+import warnings
 
 gc.disable()  # imports make many objects and no garbage: skip the scans
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+warnings.filterwarnings("ignore", category=PendingDeprecationWarning)
+warnings.filterwarnings("ignore", category=FutureWarning)
+warnings.filterwarnings(
+    "ignore",
+    category=UserWarning,
+    module=r"^(ansible|cryptography|rope|pkg_resources|urllib3|paramiko)\b",
+)
 
 import atexit  # noqa: E402
 import hashlib  # noqa: E402

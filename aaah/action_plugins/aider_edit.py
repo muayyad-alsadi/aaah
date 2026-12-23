@@ -39,6 +39,8 @@ class ActionModule(ActionBase):
             "changed": res["changed"] > 0,
             "changed_blocks": res["changed"],
         }
+        if res["files"]:
+            out["files"] = res["files"]
         if res["diffs"]:
             out["diff_text"] = "\n".join(res["diffs"])
         if res["notes"]:

@@ -17,10 +17,20 @@ import struct
 import subprocess
 import sys
 import tempfile
+import warnings
 from pathlib import Path
 from typing import Any
 
 from aaah import get_version
+
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+warnings.filterwarnings("ignore", category=PendingDeprecationWarning)
+warnings.filterwarnings("ignore", category=FutureWarning)
+warnings.filterwarnings(
+    "ignore",
+    category=UserWarning,
+    module=r"^(ansible|cryptography|rope|pkg_resources|urllib3|paramiko)\b",
+)
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_IDLE_SECONDS = 300.0

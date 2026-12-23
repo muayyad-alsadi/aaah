@@ -44,6 +44,7 @@ import pathlib
 import re
 import signal
 import sys
+import warnings
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -99,8 +100,21 @@ def _templates_dir() -> Path:
     sys.exit("aaah: templates directory not found. Reinstall aaah")
 
 
+def _silence_dep_warnings() -> None:
+    """Silence third-party deprecation/startup warning noise inside aaah only."""
+    warnings.filterwarnings("ignore", category=DeprecationWarning)
+    warnings.filterwarnings("ignore", category=PendingDeprecationWarning)
+    warnings.filterwarnings("ignore", category=FutureWarning)
+    warnings.filterwarnings(
+        "ignore",
+        category=UserWarning,
+        module=r"^(ansible|cryptography|rope|pkg_resources|urllib3|paramiko)\b",
+    )
+
+
 def _configure_env() -> None:
     """Point Ansible at the packaged config, plugins, and roles."""
+    _silence_dep_warnings()
     os.environ["ANSIBLE_CONFIG"] = str(HERE / "ansible.cfg")
     if not os.environ.get("ANSIBLE_ROLES_PATH"):
         paths = [
@@ -1247,11 +1261,14 @@ def _save_failed_run(source: str, meta_tmp: Path, *, verify: bool, extra_args: l
     last_meta.write_text(json.dumps(meta), encoding="utf-8")
     ft = int(meta.get("failed_task") or 0)
     if meta.get("failed_action") == "aider_edit":
-        # The error says what to send. Only add what the agent cannot see.
         total = _count_jsonl_tasks(source)
         if total > ft:
             rest = f"t{ft + 1}" if total == ft + 1 else f"t{ft + 1} to t{total}"
-            print(f"> {rest} did not run; send them again too", file=sys.stderr)
+            print(
+                f"> {rest} did not run; saved {last_file} (failed at t{ft}); "
+                f"fix {last_file} with aaah and run 'aaah --retry --from-failed' (or send them again)",
+                file=sys.stderr,
+            )
         return
     if ft > 0:
         print(

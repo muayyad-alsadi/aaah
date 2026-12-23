@@ -102,6 +102,7 @@ class Chunk:
     replace: list[str]
     path: Path
     key: str
+    inherited_from: int = 0
     state: State = None
     done: bool = False
     place: Place | None = None
@@ -145,6 +146,7 @@ def parse_chunks(blocks: object) -> list[Chunk]:
     found: list[Chunk] = []
     state = "outside"
     raw_path = ""
+    explicit = False
     opened = 0
     search: list[str] = []
     replace: list[str] = []
@@ -166,12 +168,11 @@ def parse_chunks(blocks: object) -> list[Chunk]:
                     f"aider_edit: line {lineno}: unexpected {st!r} outside chunk "
                     "(use text_replace edits for files containing conflict markers)"
                 )
-            elif st.startswith("```"):
-                continue
             else:
                 raw_path = _clean_path(line)
                 if not raw_path:
                     raise FastEditError(_BAD_PATH.format(lineno, line))
+                explicit = True
             continue
         if st in _OPEN or (st in _CLOSE and state == "search") or (st == "=======" and state == "replace"):
             raise FastEditError(
@@ -184,13 +185,23 @@ def parse_chunks(blocks: object) -> list[Chunk]:
         elif st in _CLOSE:
             label, at = _split_place(raw_path)
             key = edit_key("\n".join(search), "\n".join(replace), at)
-            chunk = Chunk(len(found) + 1, label, at, search, replace, Path(label).resolve(), key)
+            inherited_from = 0 if explicit else len(found)
+            chunk = Chunk(
+                len(found) + 1,
+                label,
+                at,
+                search,
+                replace,
+                Path(label).resolve(),
+                key,
+                inherited_from=inherited_from,
+            )
             if not search and at is not None:
                 raise chunk.error(
                     f"a new file cannot have line numbers. If the name is {raw_path!r}, use copy"
                 )
             found.append(chunk)
-            raw_path, state = label, "outside"
+            raw_path, explicit, state = label, False, "outside"
         else:
             (search if state == "search" else replace).append(line)
     if state != "outside":
@@ -760,7 +771,13 @@ class Group:
                 "\n(the new text is already in the file; "
                 "if this edit is done, remove it from the batch)"
             )
-        return chunk.error(f"SEARCH not found.{hint}")
+        inherited = (
+            f" (inherited path from chunk #{chunk.inherited_from}; "
+            "add the file path above this chunk if it belongs to another file)"
+            if chunk.inherited_from
+            else ""
+        )
+        return chunk.error(f"SEARCH not found.{inherited}{hint}")
 
     def _capture(self, chunk: Chunk, source: Source, place: Place) -> None:
         taken: list[tuple[int, Mark, list[str] | str, str]] = []
