@@ -634,6 +634,41 @@ class TestErrors(Sandbox):
         # 3. Markdown code fence outside a chunk and trailing colon on path:START-END:.
         fenced = "a.py:1-3:\n```python\n<<<<<<< SEARCH\ndef a():\n=======\ndef a2():\n>>>>>>> REPLACE\n```\n"
         self.works({"a.py": src}, fenced, {"a.py": sub(src, "def a", "def a2")})
+        # 4. Same-chunk named capture with a deleted line before or after '...name'.
+        imports = "import a\nimport b\nimport c\nimport d\n"
+        del_before = b("i.py", "import a\n...mid\nimport d\n", "...mid\nimport e\n")
+        self.start({"i.py": imports})
+        notes = self.run_edit(del_before)["notes"]
+        self.assertEqual(self.get()["i.py"], "import b\nimport c\nimport e\n")
+        self.assertIn("i.py: deleted 'import a' before '...mid'. Wrong? 'aaah undo'", notes)
+        self.works({"i.py": imports}, del_before, {"i.py": "import b\nimport c\nimport e\n"})
+        del_both = b("i.py", "import a\n...mid\nimport d\n", "...mid\n")
+        self.works({"i.py": imports}, del_both, {"i.py": "import b\nimport c\n"})
+        # 5. Tabs <-> spaces uniform indent repair on plain and '...' chunks.
+        go_src = "func run() {\n\tif ok {\n\t\tx = 1\n\t\ty = 2\n\t}\n}\n"
+        go_chunk = b(
+            "g.go",
+            "    if ok {\n...body\n    }\n",
+            "    if ok {\n...body\n        z = 3\n    }\n",
+        )
+        self.works(
+            {"g.go": go_src},
+            go_chunk,
+            {"g.go": "func run() {\n\tif ok {\n\t\tx = 1\n\t\ty = 2\n\t\tz = 3\n\t}\n}\n"},
+        )
+        # 6. Two chunks sharing an unchanged literal boundary line succeed.
+        adj = "def a():\n    return 1\n\ndef b():\n    return 2\n"
+        shared = (
+            b("s.py", "def a():\n    return 1\n\ndef b():\n", "def a():\n    return 10\n\ndef b():\n")
+            + b("s.py", "def b():\n    return 2\n", "def b():\n    return 20\n")
+        )
+        self.works({"s.py": adj}, shared, {"s.py": "def a():\n    return 10\n\ndef b():\n    return 20\n"})
+        # 7. Trailing whitespace drift on a unique line matches and preserves unchanged trailing spaces.
+        trail = "a = 1  \nb = 2  \n"
+        self.start({"t.md": trail})
+        notes = self.run_edit(b("t.md", "a = 1\nb = 2\n", "a = 1\nb = 3\n"), validate=False)["notes"]
+        self.assertEqual(self.get()["t.md"], "a = 1  \nb = 3\n")
+        self.assertIn("t.md:1-2: matched ignoring trailing spaces. Wrong? 'aaah undo'", notes)
 
     def test_v2_skip_ends_at_the_first_match(self) -> None:
         """The text decides, not the code: a skip can go over a `def` line."""
@@ -665,12 +700,10 @@ class TestErrors(Sandbox):
         )
 
     def test_v2_e10_bare_pasted_twice(self) -> None:
-        self.says(
+        self.works(
             {"a.py": A},
             b("a.py", STUB, STUB + COPY),
-            "'...' is pasted 2 times. Name it in both parts: '...body'",
-            fixed=b("a.py", STUB, STUB + COPY).replace("...", "...body"),
-            want={"a.py": sub(A, TAIL_ALL, TAIL_ALL + sub(TAIL_ALL, "tail", "t2"))},
+            {"a.py": sub(A, TAIL_ALL, TAIL_ALL + sub(TAIL_ALL, "tail", "t2"))},
         )
 
     def test_v2_e11_bare_move(self) -> None:
@@ -773,14 +806,23 @@ class TestErrors(Sandbox):
         )
 
     def test_v2_e18_overlap(self) -> None:
+        # Chunks sharing only an unchanged boundary line succeed.
         one = b("a.py", f"{TAIL}    y = x\n", "def t2(x):\n    y = x\n")
         two = b("a.py", f"    y = x\n{TAIL_END}", "    y = x\n    return 0\n")
-        self.says(
+        self.works(
             {"a.py": A},
             one + two,
+            {"a.py": sub(A, TAIL_ALL, "def t2(x):\n    y = x\n    return 0\n")},
+        )
+        # Chunks that both modify the same line still error.
+        bad1 = b("a.py", f"{TAIL}    y = x\n", "def t2(x):\n    y = 1\n")
+        bad2 = b("a.py", f"    y = x\n{TAIL_END}", "    y = 2\n    return 0\n")
+        self.says(
+            {"a.py": A},
+            bad1 + bad2,
             "a.py: chunks #1 (L12-13) and #2 (L13-14) overlap. Write them as one chunk",
-            fixed=b("a.py", TAIL_ALL, "def t2(x):\n    y = x\n    return 0\n"),
-            want={"a.py": sub(A, TAIL_ALL, "def t2(x):\n    y = x\n    return 0\n")},
+            fixed=b("a.py", TAIL_ALL, "def t2(x):\n    y = 2\n    return 0\n"),
+            want={"a.py": sub(A, TAIL_ALL, "def t2(x):\n    y = 2\n    return 0\n")},
         )
         self.start({"a.py": A})
         new = b("n.py", "", "a = 1\n") + b("n.py", "", "b = 1\n")
@@ -1120,7 +1162,6 @@ ERRORS = {
     "skip over a real mark": b("s.md", "long\n...\nthe end\n", ""),
     "old text above a real mark": b("s.md", "long\n...\nthere was a king\n", "long\n"),
     "two bare marks, pasted": b("a.py", ONE_BLOCK, ONE_BLOCK).replace("...a", "...").replace("...b", "..."),
-    "bare mark pasted twice": b("a.py", STUB, STUB + COPY),
     "rest of a line as whole lines": b("m.md", "| a | long ...r\n", "...r\n"),
     "spaces for tabs": b("g.go", f"func a() {{\n{BODY}}}\n", f"func a() {{\n    {BODY}}}\n"),
     "comment mark": b("a.py", f"{TAIL}    # ...\n{TAIL_END}", ""),
@@ -1155,8 +1196,9 @@ class TestCutLine(Sandbox):
         self.no_change(b("m.md", SHORT_START, new))
 
     def test_v2_cut_line_kept_in_replace(self) -> None:
-        text, _ = self.edit(LONG, b("m.md", f"x = 1\n{SHORT_START}", f"x = 10\n{SHORT_START}"))
-        self.assertIn("L2 is cut in SEARCH and REPLACE. Skip and capture the rest", text)
+        text, notes = self.edit(LONG, b("m.md", f"x = 1\n{SHORT_START}", f"x = 10\n{SHORT_START}"))
+        self.assertEqual(text, sub(LONG, "x = 1", "x = 10"))
+        self.assertIn("m.md:2 matched by its start, kept the rest of the line. Wrong? 'aaah undo'", notes)
         rest = f"{SHORT_START[:-1]}...rest\n"
         text, _ = self.edit(LONG, b("m.md", f"x = 1\n{rest}", f"x = 10\n{rest}"))
         self.assertEqual(text, sub(LONG, "x = 1", "x = 10"))

@@ -25,6 +25,7 @@ from typing import Any
 
 from aaah.fast import (
     _closest_window_hint,
+    _indent_transform,
     _repair_indent,
     _stripped_hit,
     format_diff,
@@ -114,6 +115,7 @@ class Chunk:
     bare: list[list[str] | str] = field(default_factory=list)
     skipped: bool = False  # a bare skip that this chunk does not paste
     cut: dict[int, str] = field(default_factory=dict)  # SEARCH lines cut with no '...'
+    cut_kept: set[int] = field(default_factory=set)  # cut lines kept unchanged in REPLACE
     out: list[str] = field(default_factory=list)
 
     def error(self, text: str) -> FastEditError:
@@ -234,23 +236,45 @@ class Source:
     def build(self, edits: list[Chunk]) -> bytes:
         """Apply the chunks from the last line to the first."""
         pairs = list(zip(self.lines, self.ends, strict=True))
-        spans = [(b.place.span, b.out) for b in edits if b.place is not None]
+        spans: list[tuple[Span, list[str]]] = []
+        for b in edits:
+            if b.place is None:
+                continue
+            first, end, head, tail = _trimmed_span(self.lines, b)
+            spans.append(((first, end), b.out[head : len(b.out) - tail]))
         for (first, end), new in sorted(spans, key=lambda pair: pair[0], reverse=True):
-            old = pairs[first:end]
-            head = 0
-            while head < min(len(old), len(new)) and old[head][0] == new[head]:
-                head += 1
-            tail = 0
-            while tail < min(len(old), len(new)) - head and old[-1 - tail][0] == new[-1 - tail]:
-                tail += 1
-            mid = [(line, self.eol) for line in new[head : len(new) - tail]]
-            fresh = [*old[:head], *mid, *old[len(old) - tail :]]
+            fresh = [(line, self.eol) for line in new]
             if end == len(pairs) and fresh:
+                if first > 0 and not pairs[first - 1][1]:
+                    pairs[first - 1] = (pairs[first - 1][0], self.eol)
                 fresh = [(line, eol or self.eol) for line, eol in fresh]
                 if not self.final_eol:
                     fresh[-1] = (fresh[-1][0], "")
             pairs[first:end] = fresh
         return "".join(line + eol for line, eol in pairs).encode("utf-8", "surrogateescape")
+
+
+def _trimmed_span(lines: list[str], chunk: Chunk) -> tuple[int, int, int, int]:
+    """Return (first, end, head, tail) trimming unchanged literal boundary lines outside skips."""
+    place = chunk.place
+    if place is None:
+        return 0, 0, 0, 0
+    first, end = place.span
+    old = lines[first:end]
+    new = chunk.out
+    max_head = min(len(old), len(new))
+    max_tail = max_head
+    if place.skips:
+        max_head = min(max_head, place.skips[0][0] - first)
+        max_tail = min(max_tail, end - place.skips[-1][1])
+    head = 0
+    while head < max_head and old[head] == new[head]:
+        head += 1
+    tail = 0
+    limit = min(max_tail, min(len(old), len(new)) - head)
+    while tail < limit and old[-1 - tail] == new[-1 - tail]:
+        tail += 1
+    return first + head, end - tail, head, tail
 
 
 @dataclass
@@ -335,8 +359,8 @@ class Group:
     def plan(self) -> dict[Path, bytes]:
         """Return the new bytes of each file that has a chunk to apply."""
         self._locate_all()
-        self._check_overlap()
         self._each(self._build)
+        self._check_overlap()
         self._check_loose()
         self._check_unused()
         out: dict[Path, bytes] = {}
@@ -453,18 +477,10 @@ class Group:
             self._fix_indent(chunk, source, free or [])
         finder = Finder(source.text, chunk.search, chunk.at)
         place, problem = self._choose(chunk, finder, free)
-        if place is None and problem is None and not finder.framed and self._trim_noop_edges(chunk):
-            has_mark = any(mark_of(line) for line in chunk.search)
-            if not has_mark:
-                self._fix_indent(chunk, source, free or [])
-            finder = Finder(source.text, chunk.search, chunk.at)
-            place, problem = self._choose(chunk, finder, free)
-        if place is None and problem is None and finder.framed and not stale:
-            if has_mark and self._fix_mark_indent(chunk, source, free):
-                finder = Finder(source.text, chunk.search, chunk.at)
-                place, problem = self._choose(chunk, finder, free)
-            if place is None and problem is None:
-                finder, place, problem = self._cut_lines(chunk, source, finder, free)
+        if place is None and problem is None:
+            finder, place, problem, has_mark = self._locate_fallback(
+                chunk, source, finder, free, has_mark=has_mark, stale=stale
+            )
         chunk.ways = [place.span] if place else [p.span for p in finder.places]
         if stale and one_of_many and (place is not None or problem is not None):
             raise chunk.error(APPLIED)
@@ -482,13 +498,42 @@ class Group:
             chunk.equal = [p.span for p in finder.places]
         if finder.moved_from:
             chunk.moved_from = finder.moved_from
-        kept = [i for i, line in chunk.cut.items() if line in chunk.replace]
-        if kept:
-            raise chunk.error(
-                f"L{_file_line(place, kept[0]) + 1} is cut in SEARCH and REPLACE. "
-                "Skip and capture the rest: end it with ...rest in both"
-            )
+        for i, line in chunk.cut.items():
+            if line in chunk.replace:
+                full = source.lines[_file_line(place, i)]
+                chunk.replace = [full if ln == line else ln for ln in chunk.replace]
+                chunk.cut_kept.add(i)
         chunk.place = place
+
+    def _locate_fallback(
+        self,
+        chunk: Chunk,
+        source: Source,
+        finder: Finder,
+        free: list[Span] | None,
+        *,
+        has_mark: bool,
+        stale: bool,
+    ) -> tuple[Finder, Place | None, FastEditError | None, bool]:
+        place: Place | None = None
+        problem: FastEditError | None = None
+        if not finder.framed and self._trim_noop_edges(chunk):
+            has_mark = any(mark_of(line) for line in chunk.search)
+            if not has_mark:
+                self._fix_indent(chunk, source, free or [])
+            finder = Finder(source.text, chunk.search, chunk.at)
+            place, problem = self._choose(chunk, finder, free)
+        if place is not None or problem is not None or not finder.framed or stale:
+            return finder, place, problem, has_mark
+        if has_mark and self._fix_mark_indent(chunk, source, free):
+            finder = Finder(source.text, chunk.search, chunk.at)
+            place, problem = self._choose(chunk, finder, free)
+        if place is None and problem is None and self._fix_trailing_space(chunk, source, free):
+            finder = Finder(source.text, chunk.search, chunk.at)
+            place, problem = self._choose(chunk, finder, free)
+        if place is None and problem is None:
+            finder, place, problem = self._cut_lines(chunk, source, finder, free)
+        return finder, place, problem, has_mark
 
     @staticmethod
     def _cut_lines(
@@ -565,9 +610,40 @@ class Group:
                 break
         return trimmed
 
+    def _fix_trailing_space(self, chunk: Chunk, source: Source, free: list[Span] | None) -> bool:
+        """Match uniquely ignoring trailing spaces/tabs, preserving them on unchanged lines."""
+        rstripped_text = Text([ln.rstrip(" \t") for ln in source.lines])
+        rstripped_search = [
+            ln if (m := mark_of(ln)) and m.whole else ln.rstrip(" \t") for ln in chunk.search
+        ]
+        sf = Finder(rstripped_text, rstripped_search, chunk.at)
+        place, _ = Group._choose(chunk, sf, free)
+        if place is None:
+            return False
+        updated_search = list(chunk.search)
+        replacements: dict[str, str] = {}
+        changed = False
+        for start, part in zip(place.starts, place.parts, strict=True):
+            for d, i in enumerate(part):
+                old_line = chunk.search[i]
+                actual = source.lines[start + d]
+                if mark_of(old_line) is None and old_line != actual:
+                    updated_search[i] = actual
+                    replacements[old_line] = actual
+                    changed = True
+        if not changed:
+            return False
+        chunk.search = updated_search
+        chunk.replace = [replacements.get(ln, ln) for ln in chunk.replace]
+        self.notes.append(
+            f"{chunk.label}:{place.first + 1}-{place.end}: matched ignoring trailing spaces. "
+            "Wrong? 'aaah undo'"
+        )
+        return True
+
     @staticmethod
     def _fix_mark_indent(chunk: Chunk, source: Source, free: list[Span] | None) -> bool:
-        """Repair a uniform indent shift on a chunk that contains '...' marks."""
+        """Repair a uniform indent shift (or spaces <-> tabs) on a chunk containing '...' marks."""
         stripped_text = Text([ln.lstrip(" \t") for ln in source.lines])
         stripped_search = [
             ln if (m := mark_of(ln)) and m.whole else ln.lstrip(" \t") for ln in chunk.search
@@ -576,8 +652,7 @@ class Group:
         place, _ = Group._choose(chunk, sf, free)
         if place is None:
             return False
-        add: str | None = None
-        drop: str | None = None
+        pairs: list[tuple[str, str]] = []
         for start, part in zip(place.starts, place.parts, strict=True):
             for d, i in enumerate(part):
                 old_line = chunk.search[i]
@@ -586,17 +661,9 @@ class Group:
                 actual = source.lines[start + d]
                 old_ind = old_line[: len(old_line) - len(old_line.lstrip(" \t"))]
                 new_ind = actual[: len(actual) - len(actual.lstrip(" \t"))]
-                if new_ind.startswith(old_ind):
-                    la, ld = new_ind[len(old_ind) :], ""
-                elif old_ind.startswith(new_ind):
-                    la, ld = "", old_ind[len(new_ind) :]
-                else:
-                    return False
-                if add is None:
-                    add, drop = la, ld
-                elif (la, ld) != (add, drop):
-                    return False
-        if add is None or drop is None or (not add and not drop):
+                pairs.append((old_ind, new_ind))
+        transform = _indent_transform(pairs)
+        if transform is None:
             return False
 
         def shift(lines: list[str], *, plain: frozenset[int] = frozenset()) -> list[str] | None:
@@ -609,12 +676,10 @@ class Group:
                 if m is not None and m.whole and not m.before and idx not in plain:
                     out.append(ln)
                     continue
-                if add:
-                    out.append(add + ln)
-                elif ln.startswith(drop):
-                    out.append(ln[len(drop) :])
-                else:
+                mapped = transform(ln)
+                if mapped is None:
                     return None
+                out.append(mapped)
             return out
 
         new_search = shift(chunk.search, plain=place.plain)
@@ -704,10 +769,16 @@ class Group:
                 line, mark = source.lines[start + d], mark_of(chunk.search[i])
                 if mark and i not in place.plain and line != chunk.search[i]:
                     if i in chunk.cut:
-                        self.notes.append(
-                            f"{chunk.label}:{start + d + 1} matched by its start, accepted for "
-                            "now. Next time, end a cut line with ..."
-                        )
+                        if i in chunk.cut_kept:
+                            self.notes.append(
+                                f"{chunk.label}:{start + d + 1} matched by its start, kept the "
+                                "rest of the line. Wrong? 'aaah undo'"
+                            )
+                        else:
+                            self.notes.append(
+                                f"{chunk.label}:{start + d + 1} matched by its start, accepted for "
+                                "now. Next time, end a cut line with ..."
+                            )
                         continue
                     rest = line[len(mark.before) :]
                     taken.append((i, mark, rest, f"{start + d + 1}: {_count(len(rest), 'character')}"))
@@ -764,12 +835,19 @@ class Group:
     def _check_overlap(self) -> None:
         errors: list[str] = []
         for path, source in self.sources.items():
-            placed = [(b.place.span, b) for b in self.chunks if b.path == path and b.place]
-            placed.sort(key=lambda pair: (pair[0], pair[1].idx))
-            for (span, one), (other, two) in itertools.pairwise(placed):
-                if span[1] <= other[0]:
+            placed: list[tuple[Span, Span, Chunk]] = []
+            for b in self.chunks:
+                if b.path != path or b.place is None or b.done:
                     continue
-                (a, x), (b, y) = sorted(((one.idx, span), (two.idx, other)))
+                first, end, head, tail = _trimmed_span(source.lines, b)
+                if first == end and len(b.out) - head - tail == 0:
+                    continue
+                placed.append(((first, end), b.place.span, b))
+            placed.sort(key=lambda item: (item[0], item[2].idx))
+            for (span, raw_one, one), (other, raw_two, two) in itertools.pairwise(placed):
+                if span[1] <= other[0] and span != other:
+                    continue
+                (a, x), (b, y) = sorted(((one.idx, raw_one), (two.idx, raw_two)))
                 errors.append(
                     f"{source.label}: chunks #{a} (L{x[0] + 1}-{x[1]}) and #{b} "
                     f"(L{y[0] + 1}-{y[1]}) overlap. Write them as one chunk"
@@ -825,10 +903,6 @@ class Group:
             raise chunk.error(
                 f"{len(chunk.bare)} '...' in SEARCH. Name the ones you paste: "
                 "'...a', '...b'; name the others '...deleted'"
-            )
-        if chunk.bare and sum(pasted) > 1:
-            raise chunk.error(
-                f"'...' is pasted {sum(pasted)} times. Name it in both parts: '...body'"
             )
         chunk.skipped = bool(chunk.bare) and not any(pasted)
         if any(pasted):
@@ -913,7 +987,7 @@ class Group:
         ]
 
     def _check_lost(self, chunk: Chunk, i: int, source: Chunk, name: str) -> None:
-        """A capture has only the skipped lines, so the lines around it must stay."""
+        """A capture has only the skipped lines, so guard moves and bare '...' against loss."""
         search = source.search
         plain = source.place.plain if source.place else frozenset()
         edges = [
@@ -930,6 +1004,12 @@ class Group:
             if near is not None and near.strip() and near not in chunk.search:
                 continue
             line = (side[-1] if where == "before" else side[0]).strip()
+            if source is chunk and name:
+                what = repr(line) if len(side) == 1 else _count(len(side), "line")
+                self.notes.append(
+                    f"{chunk.label}: deleted {what} {where} '...{name}'. Wrong? 'aaah undo'"
+                )
+                continue
             text = f"{line!r} would be lost. Write it, or a new line, {where} '...{name}' in REPLACE"
             if not name:
                 text += ". For a real '...', use '...deleted' in SEARCH"

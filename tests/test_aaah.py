@@ -319,6 +319,15 @@ class TestAaahContract(unittest.TestCase):
             proc = _run(["-e", "a=1", "-e", '{"b": 2}'], Path(tmp), stdin=batch)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertEqual(Path(tmp, "o.txt").read_text(encoding="utf-8"), "1 2\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "a.py").write_text("x = 1\n", encoding="utf-8")
+            batch = (
+                "<<< @b\na.py\n<<<<<<< SEARCH\nx = 1\n=======\nx = 2\n>>>>>>> REPLACE\n>>> @b\n"
+                '{"aider_edit": {"blocks": "@b"}}\n'
+            )
+            proc = _run([], Path(tmp), stdin=batch)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(Path(tmp, "a.py").read_text(encoding="utf-8"), "x = 2\n")
 
     def test_loop_over_copy_in_the_daemon(self) -> None:
         # `mode: u+x` needs the copy of Ansible and its temp folder. Run 2 is in a used daemon.

@@ -451,6 +451,35 @@ class TestIndentRepair(unittest.TestCase):
             again = run_text_replace_batch(edits, mode="check")
             self.assertEqual(again["changed"], 0)
 
+    def test_repair_tabs_spaces_and_fresh_only_match(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            go_path = Path(tmp) / "m.go"
+            go_path.write_text("func f() {\n\tif ok {\n\t\tx = 1\n\t}\n}\n", encoding="utf-8")
+            res = run_text_replace_batch(
+                [
+                    {
+                        "path": str(go_path),
+                        "old_text": "    if ok {\n        x = 1\n    }\n",
+                        "new_text": "    if ok {\n        x = 2\n    }\n",
+                    }
+                ],
+                mode="apply",
+                validate=False,
+            )
+            self.assertEqual(res["changed"], 1)
+            self.assertEqual(
+                go_path.read_text(encoding="utf-8"),
+                "func f() {\n\tif ok {\n\t\tx = 2\n\t}\n}\n",
+            )
+            py_path = Path(tmp) / "sub.py"
+            py_path.write_text("x = foo_bar\ny = foo\n", encoding="utf-8")
+            res2 = run_text_replace_batch(
+                [{"path": str(py_path), "old_text": "foo", "new_text": "foo_bar"}],
+                mode="apply",
+            )
+            self.assertEqual(res2["changed"], 1)
+            self.assertEqual(py_path.read_text(encoding="utf-8"), "x = foo_bar\ny = foo_bar\n")
+
     def test_no_repair_when_shift_is_not_uniform(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "m.py"
@@ -986,11 +1015,15 @@ class TestDeleteAndMove(FileCase):
 
     def test_expanding_edit_with_new_text_elsewhere(self) -> None:
         path = self._file("a.txt", "foo\nfoobar\n")
-        with self.assertRaisesRegex(FastEditError, "2 matches: "):
-            self._replace(path, "foo", "foobar")
-        self.assertEqual(self._replace(path, "foo", "foobar", replace_all=True), 1)
+        self.assertEqual(self._replace(path, "foo", "foobar"), 1)
         self.assertEqual(path.read_text(encoding="utf-8"), "foobar\nfoobar\n")
-        self.assertEqual(self._replace(path, "foo", "foobar", replace_all=True), 0)
+        self.assertEqual(self._replace(path, "foo", "foobar"), 0)
+        path2 = self._file("b.txt", "foo\nfoo\nfoobar\n")
+        with self.assertRaisesRegex(FastEditError, "2 matches: "):
+            self._replace(path2, "foo", "foobar")
+        self.assertEqual(self._replace(path2, "foo", "foobar", replace_all=True), 1)
+        self.assertEqual(path2.read_text(encoding="utf-8"), "foobar\nfoobar\nfoobar\n")
+        self.assertEqual(self._replace(path2, "foo", "foobar", replace_all=True), 0)
 
     def test_insert_before_last_line_without_eol_is_idempotent(self) -> None:
         path = self._file("a.txt", "b")

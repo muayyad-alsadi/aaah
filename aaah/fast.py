@@ -17,6 +17,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from bisect import bisect_left, bisect_right
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -318,6 +319,118 @@ def _stripped_hit(
     return hit, file_lines[hit : hit + count]
 
 
+def _indent_transform(
+    pairs: list[tuple[str, str]], *, check_base: bool = False
+) -> Callable[[str], str | None] | None:
+    """Build a uniform line-indent transform from (old_indent, new_indent) pairs.
+
+    Supports uniform prefix add/drop and uniform spaces <-> tabs conversion.
+    """
+    if not pairs:
+        return None
+    # 1. Pure uniform prefix add/drop (spaces or tabs of the same style).
+    add: str | None = None
+    drop: str | None = None
+    prefix_ok = True
+    for old_ind, new_ind in pairs:
+        if new_ind.startswith(old_ind):
+            la, ld = new_ind[len(old_ind) :], ""
+        elif old_ind.startswith(new_ind):
+            la, ld = "", old_ind[len(new_ind) :]
+        else:
+            prefix_ok = False
+            break
+        if add is None:
+            add, drop = la, ld
+        elif (add, drop) != (la, ld):
+            prefix_ok = False
+            break
+    if prefix_ok and (add or drop):
+        old_base = min(oi for oi, _ in pairs)
+        if drop:
+            drop_str = drop
+
+            def _drop(line: str) -> str | None:
+                if check_base and not line.startswith(old_base):
+                    return None
+                return line[len(drop_str) :] if line.startswith(drop_str) else None
+
+            return _drop
+        add_str = add or ""
+        return lambda line: add_str + line
+
+    # 2. Uniform spaces <-> tabs conversion (e.g. 4 spaces <-> 1 tab in Go/Python).
+    old_chars = {ch for oi, _ in pairs for ch in oi}
+    new_chars = {ch for _, ni in pairs for ch in ni}
+    if old_chars == {" "} and new_chars == {"\t"}:
+        base_oi, base_ni = min(pairs, key=lambda p: len(p[0]))
+        base_old, base_new = len(base_oi), len(base_ni)
+        step: int | None = None
+        for oi, ni in pairs:
+            d_old, d_new = len(oi) - base_old, len(ni) - base_new
+            if d_old == 0 and d_new == 0:
+                continue
+            if d_old <= 0 or d_new <= 0 or d_old % d_new != 0:
+                return None
+            ratio = d_old // d_new
+            if step is None:
+                step = ratio
+            elif step != ratio:
+                return None
+        if step is None:
+            if base_old <= 0 or base_new <= 0 or base_old % base_new != 0:
+                return None
+            step = base_old // base_new
+        step_val = step
+
+        def _spaces_to_tabs(line: str) -> str | None:
+            rest = line.lstrip(" \t")
+            ind = line[: len(line) - len(rest)]
+            if "\t" in ind:
+                return None
+            n = len(ind)
+            if n < base_old or (n - base_old) % step_val != 0:
+                return None
+            return "\t" * (base_new + (n - base_old) // step_val) + rest
+
+        return _spaces_to_tabs
+
+    if old_chars == {"\t"} and new_chars == {" "}:
+        base_oi, base_ni = min(pairs, key=lambda p: len(p[0]))
+        base_old, base_new = len(base_oi), len(base_ni)
+        step = None
+        for oi, ni in pairs:
+            d_old, d_new = len(oi) - base_old, len(ni) - base_new
+            if d_old == 0 and d_new == 0:
+                continue
+            if d_old <= 0 or d_new <= 0 or d_new % d_old != 0:
+                return None
+            ratio = d_new // d_old
+            if step is None:
+                step = ratio
+            elif step != ratio:
+                return None
+        if step is None:
+            if base_old <= 0 or base_new <= 0 or base_new % base_old != 0:
+                return None
+            step = base_new // base_old
+        step_val = step
+
+        def _tabs_to_spaces(line: str) -> str | None:
+            rest = line.lstrip(" \t")
+            ind = line[: len(line) - len(rest)]
+            if " " in ind:
+                return None
+            t = len(ind)
+            if t < base_old:
+                return None
+            return " " * (base_new + (t - base_old) * step_val) + rest
+
+        return _tabs_to_spaces
+
+    return None
+
+
 def _repair_indent(
     text_str: str, old_str: str, new_str: str
 ) -> tuple[str, str] | None:
@@ -334,46 +447,27 @@ def _repair_indent(
     if found is None:
         return None
     _, actual_lines = found
-    add: str | None = None
-    drop: str | None = None
-    for old_line, actual in zip(old_lines, actual_lines, strict=False):
-        if not old_line.strip():
-            continue
-        old_indent = old_line[: len(old_line) - len(old_line.lstrip(" \t"))]
-        new_indent = actual[: len(actual) - len(actual.lstrip(" \t"))]
-        if new_indent.startswith(old_indent):
-            line_add, line_drop = new_indent[len(old_indent) :], ""
-        elif old_indent.startswith(new_indent):
-            line_add, line_drop = "", old_indent[len(new_indent) :]
-        else:
-            return None
-        if add is None:
-            add, drop = line_add, line_drop
-        elif (add, drop) != (line_add, line_drop):
-            return None
-    if not add and not drop:
-        return None
-    old_base = min(
-        old_line[: len(old_line) - len(old_line.lstrip(" \t"))]
-        for old_line in old_lines
-        if old_line.strip()
-    )
-    if drop:
-        shifted_lines: list[str] = []
-        for line in new_str.splitlines(keepends=True):
-            if not line.strip():
-                shifted_lines.append(line)
-            elif line.startswith(old_base) and line.startswith(drop):
-                shifted_lines.append(line[len(drop) :])
-            else:
-                return None
-        shifted = "".join(shifted_lines)
-    else:
-        prefix = add or ""
-        shifted = "".join(
-            line if not line.strip() else prefix + line
-            for line in new_str.splitlines(keepends=True)
+    pairs = [
+        (
+            old_line[: len(old_line) - len(old_line.lstrip(" \t"))],
+            actual[: len(actual) - len(actual.lstrip(" \t"))],
         )
+        for old_line, actual in zip(old_lines, actual_lines, strict=False)
+        if old_line.strip()
+    ]
+    transform = _indent_transform(pairs, check_base=True)
+    if transform is None:
+        return None
+    shifted_lines: list[str] = []
+    for line in new_str.splitlines(keepends=True):
+        if not line.strip():
+            shifted_lines.append(line)
+        else:
+            mapped = transform(line)
+            if mapped is None:
+                return None
+            shifted_lines.append(mapped)
+    shifted = "".join(shifted_lines)
     actual_text = "".join(actual_lines)
     if text_str.count(actual_text) != 1:
         return None
@@ -680,8 +774,7 @@ def _locate(
                 f"{raw_path}: the new text is already at L{_line(text, there[0])}. "
                 "Remove this edit; to add the text again, add a line to old_text"
             )
-        if replace_all:
-            starts = fresh
+        starts = fresh
     return [Place(at, at + len(cand_old), cand_new) for at in starts]
 
 

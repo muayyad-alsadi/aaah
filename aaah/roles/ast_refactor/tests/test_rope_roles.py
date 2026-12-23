@@ -498,6 +498,20 @@ class RopeRestructureTests(unittest.TestCase):
             self.assertIn("return (2 + 3)", (root / "app.py").read_text())
             self.assertFalse(ast_restructure.run(req)["changed"])
 
+    def test_normalize_lines_and_paths_shapes(self) -> None:
+        from aaah.roles.ast_refactor.files.ast_refactor import _normalize_lines
+        from aaah.roles.ast_restructure.files.ast_restructure import _normalize_paths
+
+        req: dict[str, object] = {"lines": [10]}
+        _normalize_lines(req)
+        self.assertEqual(req["lines"], "10")
+        req = {"lines": "L10-L20"}
+        _normalize_lines(req)
+        self.assertEqual(req["lines"], "10-20")
+        req2: dict[str, object] = {"paths": "pkg/a.py"}
+        _normalize_paths(req2)
+        self.assertEqual(req2["paths"], ["pkg/a.py"])
+
     def test_ts_restructure_errors_clearly(self) -> None:
         with self.assertRaises(ast_restructure.RestructureError) as ctx:
             ast_restructure.run({"lang": "ts", "pattern": "a", "goal": "b"})

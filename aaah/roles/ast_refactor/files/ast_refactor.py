@@ -82,8 +82,14 @@ def _normalize_lines(req: dict[str, Any]) -> None:
     lines = req.get("lines")
     if isinstance(lines, int) and not isinstance(lines, bool):
         req["lines"] = str(lines)
+    elif isinstance(lines, (list, tuple)) and len(lines) == 1:
+        req["lines"] = str(lines[0])
     elif isinstance(lines, (list, tuple)) and len(lines) == 2:
         req["lines"] = f"{lines[0]}-{lines[1]}"
+    elif isinstance(lines, str):
+        parts = [p.lstrip("Ll") for p in lines.strip().split("-", 1)]
+        if all(p.isdigit() for p in parts):
+            req["lines"] = "-".join(parts)
 
 
 def _with_example(op: str, exc: BaseException) -> str:

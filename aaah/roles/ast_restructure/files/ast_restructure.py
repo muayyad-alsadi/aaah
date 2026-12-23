@@ -77,8 +77,15 @@ def _infer_from_dir(directory: Path, root: Path) -> str | None:
     return None
 
 
+def _normalize_paths(req: dict[str, Any]) -> None:
+    paths = req.get("paths")
+    if isinstance(paths, str) and paths.strip():
+        req["paths"] = [paths.strip()]
+
+
 def detect_lang(req: dict[str, Any]) -> str:
     """Resolve target language from 'lang', 'script', 'paths[0]', or directory contents."""
+    _normalize_paths(req)
     raw_lang = req.get("lang")
     if raw_lang is not None and str(raw_lang).strip():
         key = str(raw_lang).strip().lower()

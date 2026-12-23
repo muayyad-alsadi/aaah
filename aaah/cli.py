@@ -960,6 +960,9 @@ def _no_block(ref: object, blocks: dict[str, str]) -> str:
     return f"aaah: no block @{ref}. Blocks: {names}. Correct the name, or add <<< @{ref}"
 
 
+_VALUE_AT_KEYS = frozenset({"blocks", "content", "old_text", "new_text", "pattern", "goal", "script"})
+
+
 def _resolve_at_keys(node: Any, blocks: dict[str, str]) -> None:
     if isinstance(node, list):
         for child in node:
@@ -979,6 +982,13 @@ def _resolve_at_keys(node: Any, blocks: dict[str, str]) -> None:
             if ref not in blocks:
                 sys.exit(_no_block(ref, blocks))
             node[target] = _Raw(blocks[ref])
+        elif (
+            key in _VALUE_AT_KEYS
+            and isinstance(node[key], str)
+            and node[key].startswith("@")
+            and node[key][1:] in blocks
+        ):
+            node[key] = _Raw(blocks[node[key][1:]])
         else:
             _resolve_at_keys(node[key], blocks)
 
