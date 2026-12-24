@@ -899,6 +899,7 @@ def _split_aaah_flags(
         "verify": os.environ.get("AAAH_NO_VERIFY") != "1",
         "jsonl": False,
         "retry": False,
+        "retry_file": None,
         "from_task": 0,
         "from_failed": False,
         "cleanups": [],
@@ -929,6 +930,18 @@ def _split_aaah_flags(
             idx += 1
         elif arg == "--retry":
             opts["retry"] = True
+            if (
+                idx + 1 < len(argv)
+                and not argv[idx + 1].startswith("-")
+                and argv[idx + 1].endswith((".jsonl", ".yml", ".yaml"))
+            ):
+                opts["retry_file"] = argv[idx + 1]
+                idx += 2
+            else:
+                idx += 1
+        elif arg.startswith("--retry="):
+            opts["retry"] = True
+            opts["retry_file"] = arg.split("=", 1)[1]
             idx += 1
         elif arg == "--from-failed":
             opts["from_failed"] = True
@@ -1250,7 +1263,25 @@ def _state_paths() -> tuple[Path, Path]:
     return base / "last.jsonl", base / "last.meta.json"
 
 
-def _save_failed_run(source: str, meta_tmp: Path, *, verify: bool, extra_args: list[str]) -> None:
+_LARGE_RETRY_BYTES = 4000
+_MAX_FAILED_SAVES = 20
+
+
+def _prune_failed_saves(base: Path) -> None:
+    saved = sorted(base.glob("failed-*.jsonl"))
+    for old in saved[:-_MAX_FAILED_SAVES]:
+        old.unlink(missing_ok=True)
+        old.with_suffix(".meta.json").unlink(missing_ok=True)
+
+
+def _save_failed_run(
+    source: str,
+    meta_tmp: Path,
+    *,
+    verify: bool,
+    extra_args: list[str],
+    run_id: str = "",
+) -> None:
     last_file, last_meta = _state_paths()
     last_file.parent.mkdir(parents=True, exist_ok=True)
     last_file.write_text(source, encoding="utf-8")
@@ -1258,27 +1289,42 @@ def _save_failed_run(source: str, meta_tmp: Path, *, verify: bool, extra_args: l
     if meta_tmp.is_file():
         with contextlib.suppress(json.JSONDecodeError):
             meta.update(json.loads(meta_tmp.read_text(encoding="utf-8")))
-    last_meta.write_text(json.dumps(meta), encoding="utf-8")
+    meta_json = json.dumps(meta)
+    last_meta.write_text(meta_json, encoding="utf-8")
+    saved_file = last_file
+    if run_id:
+        saved_file = last_file.parent / f"failed-{run_id}.jsonl"
+        saved_file.write_text(source, encoding="utf-8")
+        saved_file.with_suffix(".meta.json").write_text(meta_json, encoding="utf-8")
+        _prune_failed_saves(last_file.parent)
     ft = int(meta.get("failed_task") or 0)
     if meta.get("failed_action") == "aider_edit":
         total = _count_jsonl_tasks(source)
         if total > ft:
             rest = f"t{ft + 1}" if total == ft + 1 else f"t{ft + 1} to t{total}"
             print(
-                f"> {rest} did not run; saved {last_file} (failed at t{ft}); "
-                f"fix {last_file} with aaah and run 'aaah --retry --from-failed' (or send them again)",
+                f"> {rest} did not run; saved {saved_file} (failed at t{ft}); "
+                f"fix {saved_file} with text_replace and run "
+                f"'aaah --retry --from-failed {saved_file}' (or send them again)",
+                file=sys.stderr,
+            )
+        elif len(source.encode("utf-8", "surrogateescape")) >= _LARGE_RETRY_BYTES:
+            kb = max(1, len(source.encode("utf-8", "surrogateescape")) // 1024)
+            print(
+                f"> saved {saved_file} ({kb} KB); fix {saved_file} with text_replace "
+                f"and run 'aaah --retry {saved_file}'",
                 file=sys.stderr,
             )
         return
     if ft > 0:
         print(
-            f"> saved {last_file} (failed at t{ft}); fix {last_file} with aaah and run "
-            f"'aaah --retry --from-failed' (or 'aaah --retry')",
+            f"> saved {saved_file} (failed at t{ft}); fix {saved_file} with aaah and run "
+            f"'aaah --retry --from-failed {saved_file}' (or 'aaah --retry {saved_file}')",
             file=sys.stderr,
         )
     else:
         print(
-            f"> saved {last_file}; fix {last_file} with aaah and run 'aaah --retry'",
+            f"> saved {saved_file}; fix {saved_file} with aaah and run 'aaah --retry {saved_file}'",
             file=sys.stderr,
         )
 
@@ -1472,9 +1518,21 @@ def main(argv: list[str], *, stdin_bytes: bytes | None = None) -> None:
         )
         use_stdin = False
 
+        retry_target: Path | None = None
         if opts["retry"]:
             last_file, last_meta = _state_paths()
-            if not last_file.is_file() and last_file.with_suffix(".yml").is_file():
+            raw_retry = opts["retry_file"]
+            if raw_retry is None:
+                for pos, cand in enumerate(args):
+                    if not cand.startswith("-") and cand.endswith((".jsonl", ".yml", ".yaml")) and Path(cand).is_file():
+                        raw_retry = args.pop(pos)
+                        break
+            if raw_retry is not None:
+                last_file = Path(raw_retry)
+                cand_meta = last_file.with_suffix(".meta.json")
+                last_meta = cand_meta if cand_meta.is_file() else last_meta
+                retry_target = last_file
+            elif not last_file.is_file() and last_file.with_suffix(".yml").is_file():
                 last_file = last_file.with_suffix(".yml")
             if not last_file.is_file():
                 sys.exit(f"aaah --retry: no saved failed batch ({last_file}). Send the tasks again")
@@ -1535,13 +1593,16 @@ def main(argv: list[str], *, stdin_bytes: bytes | None = None) -> None:
         meta_tmp.unlink(missing_ok=True)
         os.environ["AAAH_META_FILE"] = str(meta_tmp)
         # The check pass is a new process: it finds the records of this run by its ID.
-        os.environ[RUN_ID_ENV] = new_run_id()
+        cur_run_id = new_run_id()
+        os.environ[RUN_ID_ENV] = cur_run_id
 
         do_verify = verify and "--check" not in args and "-C" not in args
         rc = _run_cli(args, fork=do_verify)
         if rc != 0:
             if use_stdin and stdin_source is not None:
-                _save_failed_run(stdin_source, meta_tmp, verify=verify, extra_args=orig_args)
+                _save_failed_run(
+                    stdin_source, meta_tmp, verify=verify, extra_args=orig_args, run_id=cur_run_id
+                )
             raise SystemExit(rc)
         if do_verify:
             os.environ["AP_FAIL_ON_CHANGE"] = "1"
@@ -1551,14 +1612,25 @@ def main(argv: list[str], *, stdin_bytes: bytes | None = None) -> None:
                 os.environ.pop("AP_FAIL_ON_CHANGE", None)
             if rc2 != 0:
                 if use_stdin and stdin_source is not None:
-                    _save_failed_run(stdin_source, meta_tmp, verify=verify, extra_args=orig_args)
+                    _save_failed_run(
+                        stdin_source,
+                        meta_tmp,
+                        verify=verify,
+                        extra_args=orig_args,
+                        run_id=cur_run_id,
+                    )
                 raise SystemExit(rc2)
         last_file, _ = _state_paths()
+        state_root = str(last_file.parent)
+        state_root_res = str(last_file.parent.resolve())
         edited_saved = (
             not opts["retry"]
             and stdin_source is not None
-            and (str(last_file) in stdin_source or str(last_file.resolve()) in stdin_source)
+            and (state_root in stdin_source or state_root_res in stdin_source)
         )
+        if retry_target is not None and retry_target.name.startswith("failed-"):
+            retry_target.unlink(missing_ok=True)
+            retry_target.with_suffix(".meta.json").unlink(missing_ok=True)
         if use_stdin and not edited_saved:
             _clear_failed_run()
     finally:

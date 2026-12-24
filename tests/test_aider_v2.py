@@ -676,6 +676,23 @@ class TestErrors(Sandbox):
             "<<<<<<< SEARCH\nmissing_in_a = 1\n=======\nmissing_in_a = 2\n>>>>>>> REPLACE\n"
         )
         self.assertIn("inherited path from chunk #1; add the file path above this chunk", err)
+        # 9. JS spread '...base' added in REPLACE while another chunk uses bare '...' delete.
+        js_src = "const o = {\n  a: 1\n}\n"
+        both_js = (
+            b("a.py", "def a():\n...\n    return x\n", "")
+            + b("o.js", "const o = {\n  a: 1\n}\n", "const o = {\n  a: 1,\n  ...base\n}\n")
+        )
+        self.works(
+            {"a.py": src, "o.js": js_src},
+            both_js,
+            {"a.py": "\ndef b():\n    y = 2\n    return y\n", "o.js": "const o = {\n  a: 1,\n  ...base\n}\n"},
+        )
+        # 10. Long verbatim failing SEARCH (>=10 lines) hints to skip middle with '...'.
+        long_src = "".join(f"line_{i} = {i}\n" for i in range(15))
+        long_bad = "".join(f"line_{i} = {i}\n" for i in range(12)).replace("line_5 = 5", "line_5 = 999")
+        self.start({"long.py": long_src})
+        long_err = self.error(b("long.py", long_bad, ""))
+        self.assertIn("for long chunks, keep first and last lines and skip the middle with '...'", long_err)
 
     def test_v2_skip_ends_at_the_first_match(self) -> None:
         """The text decides, not the code: a skip can go over a `def` line."""

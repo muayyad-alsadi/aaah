@@ -205,7 +205,9 @@ class TestAaahContract(unittest.TestCase):
             self.assertEqual((cwd / "a.txt").read_text(encoding="utf-8"), "ALPHA\n")
             self.assertIn("closest match near line", p1.stdout)
             last_jsonl = Path(sdir) / "last.jsonl"
-            self.assertIn(f"saved {last_jsonl} (failed at t2)", p1.stderr)
+            saved_runs = sorted(Path(sdir).glob("failed-*.jsonl"))
+            self.assertEqual(len(saved_runs), 1)
+            self.assertIn(f"saved {saved_runs[0]} (failed at t2)", p1.stderr)
             self.assertTrue(last_jsonl.is_file())
             self.assertFalse((cwd / ".aaah").exists())
 
@@ -352,6 +354,36 @@ class TestAaahContract(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("t2 did not run; saved ", proc.stderr)
             self.assertIn("aaah --retry --from-failed", proc.stderr)
+            self.assertIn("with text_replace", proc.stderr)
+        # Large 1-task aider_edit failure saves a per-run file and hints text_replace + --retry <file>.
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "big.py").write_text("x = 1\n", encoding="utf-8")
+            pad_comment = "# " + ("a" * 80) + "\n"
+            filler = pad_comment * 60
+            batch = (
+                f"<<< @b\nbig.py\n<<<<<<< SEARCH\nmissing = 1\n=======\n{filler}x = 2\n>>>>>>> REPLACE\n>>> @b\n"
+                '{"aider_edit": {"@blocks": "b"}}\n'
+            )
+            state = {"AAAH_STATE_DIR": str(Path(tmp, "state"))}
+            proc = _run([], Path(tmp), stdin=batch, env_extra=state)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("fix ", proc.stderr)
+            self.assertIn("with text_replace and run 'aaah --retry ", proc.stderr)
+            saved = sorted(Path(tmp, "state").glob("failed-*.jsonl"))
+            self.assertEqual(len(saved), 1)
+            fix_batch = json.dumps(
+                {
+                    "text_replace": {
+                        "edits": [{"path": str(saved[0]), "old_text": "missing = 1", "new_text": "x = 1"}]
+                    }
+                }
+            ) + "\n"
+            p_fix = _run([], Path(tmp), stdin=fix_batch, env_extra=state)
+            self.assertEqual(p_fix.returncode, 0, p_fix.stdout + p_fix.stderr)
+            p_retry = _run(["--retry", str(saved[0])], Path(tmp), env_extra=state)
+            self.assertEqual(p_retry.returncode, 0, p_retry.stdout + p_retry.stderr)
+            self.assertIn("x = 2\n", Path(tmp, "big.py").read_text(encoding="utf-8"))
+            self.assertFalse(saved[0].exists())
 
     def test_loop_over_copy_in_the_daemon(self) -> None:
         # `mode: u+x` needs the copy of Ansible and its temp folder. Run 2 is in a used daemon.

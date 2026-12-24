@@ -771,6 +771,8 @@ class Group:
                 "\n(the new text is already in the file; "
                 "if this edit is done, remove it from the batch)"
             )
+        if not has_mark and len(chunk.search) >= 10:
+            hint += "\n(tip: for long chunks, keep first and last lines and skip the middle with '...')"
         inherited = (
             f" (inherited path from chunk #{chunk.inherited_from}; "
             "add the file path above this chunk if it belongs to another file)"
@@ -1093,7 +1095,9 @@ class Group:
                     break
                 if line in chunk.search or (mark and mark.name in self.captures):
                     continue
-                if mark and mark.name and skipped and (mark.whole or chunk.skipped):
+                if mark and mark.name and (
+                    chunk.skipped or (mark.whole and self._moved_from(chunk, skipped))
+                ):
                     errors.append(str(chunk.error(
                         f"'...{mark.name}' is not captured. Name the skip '...{mark.name}' in "
                         "SEARCH too, or '...deleted' to delete it"

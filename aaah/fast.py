@@ -507,12 +507,14 @@ def _closest_window_hint(text_str: str, old_str: str) -> str:
     best_ratio = 0.0
     best_idx = 0
     limit = max(1, len(file_lines) - win + 1)
+    matcher = difflib.SequenceMatcher(None, "", old_str, autojunk=False)
     for idx in range(limit):
-        chunk = file_lines[idx : idx + win]
-        ratio = difflib.SequenceMatcher(None, old_str, "".join(chunk)).ratio()
-        if ratio > best_ratio:
-            best_ratio = ratio
-            best_idx = idx
+        matcher.set_seq1("".join(file_lines[idx : idx + win]))
+        if matcher.real_quick_ratio() > best_ratio and matcher.quick_ratio() > best_ratio:
+            ratio = matcher.ratio()
+            if ratio > best_ratio:
+                best_ratio = ratio
+                best_idx = idx
     if best_ratio < 0.45:
         return ""
     actual = file_lines[best_idx : best_idx + win]
