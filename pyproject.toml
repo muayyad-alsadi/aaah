@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "aaah"
 authors = [{ name = "Muayyad Alsadi" }]
-version = "0.6.1"
+version = "0.6.2"
 description = "AAAH as a Harness: atomic edits, validation, and AST refactoring for AI coding agents"
 readme = "README.md"
 license = "MIT"
@@ -25,7 +25,9 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/muayyad-alsadi/aaah"
+Homepage = "https://muayyad-alsadi.github.io/aaah/"
+Repository = "https://github.com/muayyad-alsadi/aaah"
+Issues = "https://github.com/muayyad-alsadi/aaah/issues"
 
 [project.scripts]
 aaah = "aaah.cli:entry"
